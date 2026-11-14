@@ -5,13 +5,14 @@ import { ChartContainer, ChartTooltip, ChartTooltipContent } from "@/components/
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group"
 import { Table, TableBody, TableCaption, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
 import { formatCost, formatCount, formatInstant } from "@/lib/format"
+import { totalInputTokens } from "@/lib/usage"
 import type { UsageTrendPointDto } from "@/generated/sdk"
 
 const METRICS = ["requests", "cost", "inputTokens", "outputTokens"] as const
 export default function UsageTrend({ points }: { points: UsageTrendPointDto[] }) {
   const { t, i18n } = useTranslation()
   const [metric, setMetric] = useState<typeof METRICS[number]>("requests")
-  const data = points.map(point => ({ time: point.startMs, value: Number(point.summary[metric]) }))
+  const data = points.map(point => ({ time: point.startMs, value: metric === "inputTokens" ? totalInputTokens(point.summary) ?? 0 : Number(point.summary[metric]) }))
   const label = t(`fields.${metric}`)
   const format = (value: number) => metric === "cost" ? formatCost(String(value), i18n.language) : formatCount(value, i18n.language)
   const date = new Intl.DateTimeFormat(i18n.language, { month: "numeric", day: "numeric", hour: "2-digit" })

@@ -273,7 +273,8 @@
     "currency": "Currency",
     "averageOutputTps": "Average output TPS",
     "cacheHitRate": "Cache hit rate",
-    "cacheCreationTokens": "Cache writes"
+    "cacheCreationTokens": "Cache writes",
+    "uncachedInputTokens": "Uncached input"
   },
   "oauthConsent": {
     "authorizeTitle": "Authorize access",

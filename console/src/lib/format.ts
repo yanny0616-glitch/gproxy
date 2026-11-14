@@ -21,6 +21,17 @@ export function formatCount(value: number, locale: string) {
   return new Intl.NumberFormat(locale, { notation: value >= 100_000 ? "compact" : "standard" }).format(value)
 }
 
+/**
+ * A count with every digit: `104,857`, never `10万` or `105K`.
+ *
+ * [`formatCount`] abbreviates from a hundred thousand up, which suits a total
+ * over a week. One request's own token count is the figure a bill is checked
+ * against, and rounded to its first digit it cannot be.
+ */
+export function formatExactCount(value: number, locale: string) {
+  return new Intl.NumberFormat(locale).format(value)
+}
+
 export function formatNumber(value: number | string, locale: string) {
   const amount = typeof value === "number" ? value : Number(value)
   return new Intl.NumberFormat(locale, { maximumFractionDigits: 2 }).format(Number.isFinite(amount) ? amount : 0)

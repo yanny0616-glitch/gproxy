@@ -273,7 +273,8 @@
     "currency": "币种",
     "averageOutputTps": "平均输出 TPS",
     "cacheHitRate": "缓存命中率",
-    "cacheCreationTokens": "缓存写入"
+    "cacheCreationTokens": "缓存写入",
+    "uncachedInputTokens": "未缓存输入"
   },
   "oauthConsent": {
     "authorizeTitle": "授权访问",

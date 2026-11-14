@@ -273,7 +273,8 @@
     "currency": "幣別",
     "averageOutputTps": "平均輸出 TPS",
     "cacheHitRate": "快取命中率",
-    "cacheCreationTokens": "快取寫入"
+    "cacheCreationTokens": "快取寫入",
+    "uncachedInputTokens": "未快取輸入"
   },
   "oauthConsent": {
     "authorizeTitle": "授權存取",

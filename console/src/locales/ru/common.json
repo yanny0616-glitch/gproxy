@@ -273,7 +273,8 @@
     "currency": "Валюта",
     "averageOutputTps": "Средняя скорость вывода (токенов/с)",
     "cacheHitRate": "Доля попаданий в кэш",
-    "cacheCreationTokens": "Запись в кэш"
+    "cacheCreationTokens": "Запись в кэш",
+    "uncachedInputTokens": "Входные токены без кэша"
   },
   "oauthConsent": {
     "authorizeTitle": "Разрешить доступ",

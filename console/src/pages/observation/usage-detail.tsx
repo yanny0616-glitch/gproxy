@@ -11,8 +11,8 @@ import type { UsageExchangeDto, UsageRecordDto } from "@/generated/sdk"
 import { DetailSection, Facts, FoldPanel, JsonBlock, StatTile } from "@/components/detail-view"
 import { UsageCredentialCell, UsageProviderCell } from "@/components/usage-upstream"
 import { Badge } from "@/components/ui/badge"
-import { formatCost, formatCount, formatDurationMs, formatInstant } from "@/lib/format"
-import { formatCacheHitRate, formatCacheTtl, formatUsageTokens } from "@/lib/usage"
+import { formatCost, formatDurationMs, formatExactCount, formatInstant } from "@/lib/format"
+import { formatCacheHitRate, formatCacheTtl, formatUsageTokens, totalInputTokens } from "@/lib/usage"
 
 function usageStateTone(state: string | null) {
   if (state === "settled" || state === "completed") return "success" as const
@@ -47,14 +47,17 @@ export function UsageRecordView({ record }: { record: UsageRecordDto }) {
       </div>
 
       <DetailSection title={t("observation.tokens")}>
-        <div className="grid grid-cols-3 gap-2 sm:grid-cols-5 sm:gap-3">
-          <StatTile label={t("fields.inputTokens")}>{formatUsageTokens(tokens.inputTokens, locale)}</StatTile>
-          <StatTile label={t("fields.outputTokens")}>{formatUsageTokens(tokens.outputTokens, locale)}</StatTile>
-          <StatTile label={t("fields.cachedInputTokens")}>{formatUsageTokens(tokens.cachedInputTokens, locale)}</StatTile>
+        {/* Input first as the whole prompt, then the three parts it is made
+            of, so the figures visibly add up; then what came back. */}
+        <div className="grid grid-cols-2 gap-2 sm:grid-cols-4 sm:gap-3">
+          <StatTile label={t("fields.inputTokens")}>{formatUsageTokens(totalInputTokens(tokens), locale, true)}</StatTile>
+          <StatTile label={t("fields.uncachedInputTokens")}>{formatUsageTokens(tokens.inputTokens, locale, true)}</StatTile>
+          <StatTile label={t("fields.cachedInputTokens")}>{formatUsageTokens(tokens.cachedInputTokens, locale, true)}</StatTile>
           <StatTile label={t("fields.cacheCreationTokens")} sub={writes.length ? writes.map(entry => entry.ttlSeconds === null ? t("usage.unknownTtl") : formatCacheTtl(entry.ttlSeconds, locale)).join(" · ") : undefined}>
-            {writes.length ? writes.map(entry => formatCount(entry.tokens, locale)).join(" · ") : "—"}
+            {writes.length ? writes.map(entry => formatExactCount(entry.tokens, locale)).join(" · ") : "—"}
           </StatTile>
-          <StatTile label={t("fields.reasoningTokens")}>{formatUsageTokens(tokens.reasoningTokens, locale)}</StatTile>
+          <StatTile label={t("fields.outputTokens")}>{formatUsageTokens(tokens.outputTokens, locale, true)}</StatTile>
+          <StatTile label={t("fields.reasoningTokens")}>{formatUsageTokens(tokens.reasoningTokens, locale, true)}</StatTile>
         </div>
       </DetailSection>
 
@@ -89,9 +92,9 @@ function ExchangeRow({ exchange, index }: { exchange: UsageExchangeDto; index: n
   const { t, i18n } = useTranslation()
   const locale = i18n.language
   const figures: Array<[string, string]> = [
-    [t("fields.inputTokens"), formatUsageTokens(exchange.tokens.inputTokens, locale)],
-    [t("fields.outputTokens"), formatUsageTokens(exchange.tokens.outputTokens, locale)],
-    [t("fields.cachedInputTokens"), formatUsageTokens(exchange.tokens.cachedInputTokens, locale)],
+    [t("fields.inputTokens"), formatUsageTokens(totalInputTokens(exchange.tokens), locale, true)],
+    [t("fields.outputTokens"), formatUsageTokens(exchange.tokens.outputTokens, locale, true)],
+    [t("fields.cachedInputTokens"), formatUsageTokens(exchange.tokens.cachedInputTokens, locale, true)],
   ]
   return (
     <li className="flex min-w-0 flex-wrap items-center gap-x-4 gap-y-2 rounded-2xl px-4 py-3 ring-1 ring-foreground/10">

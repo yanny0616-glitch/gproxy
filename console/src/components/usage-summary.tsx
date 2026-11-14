@@ -8,7 +8,7 @@ import type { CSSProperties } from "react"
 import { useTranslation } from "react-i18next"
 import { ArrowDownToLine, ArrowUpFromLine, Coins, Send, type LucideIcon } from "lucide-react"
 import type { UsageSummaryDto } from "@/generated/app"
-import { CACHE_TOKEN_FIELDS, formatCacheCreation, formatCacheHitRate, formatUsageTokens } from "@/lib/usage"
+import { CACHE_TOKEN_FIELDS, formatCacheCreation, formatCacheHitRate, formatUsageTokens, totalInputTokens } from "@/lib/usage"
 import { formatCost, formatCount, formatNumber } from "@/lib/format"
 
 /**
@@ -28,12 +28,13 @@ export function UsageSummary({ summary }: { summary: UsageSummaryDto }) {
   const headline: Record<(typeof HEADLINES)[number]["key"], string> = {
     requests: formatCount(summary.requests, i18n.language),
     cost: formatCost(summary.cost, i18n.language),
-    inputTokens: formatCount(summary.inputTokens, i18n.language),
+    inputTokens: formatUsageTokens(totalInputTokens(summary), i18n.language),
     outputTokens: formatCount(summary.outputTokens, i18n.language),
   }
   const details: Array<[string, string]> = [
     ["averageOutputTps", summary.averageOutputTps == null ? "—" : `${formatNumber(summary.averageOutputTps, i18n.language)} token/s`],
     ["reasoningTokens", formatCount(summary.reasoningTokens, i18n.language)],
+    ["uncachedInputTokens", formatCount(summary.inputTokens, i18n.language)],
     ...CACHE_TOKEN_FIELDS.map(key => [key, formatUsageTokens(summary[key], i18n.language)] as [string, string]),
     ["cacheCreationTokens", formatCacheCreation(summary.cacheCreation, i18n.language, t("usage.unknownTtl"))],
     ["cacheHitRate", formatCacheHitRate(summary, i18n.language)],
