@@ -34,9 +34,7 @@ export function OverviewPage() {
 
   return (
     <Page>
-      <PageHeader title={t("overview.title", { name: context.userName })} />
-
-      <UsageRangeSelector value={range} onChange={setRange} />
+      <PageHeader title={t("overview.title", { name: context.userName })} actions={<UsageRangeSelector value={range} onChange={setRange} />} />
 
       <PageSection title={t("overview.usage")}>
         <QueryState isPending={usage.isPending} error={usage.error} rows={2}>
@@ -44,7 +42,7 @@ export function OverviewPage() {
         </QueryState>
       </PageSection>
 
-      <PageSection title={t("usage.trend")}>
+      <PageSection framed title={t("usage.trend")}>
         <QueryState isPending={usage.isPending} error={usage.error}>
           {usage.data ? <Suspense fallback={<LoadingRows />}><UsageTrend points={usage.data.trend} /></Suspense> : null}
         </QueryState>

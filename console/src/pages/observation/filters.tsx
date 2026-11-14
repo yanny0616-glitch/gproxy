@@ -10,6 +10,9 @@ import { Field, FieldGroup, FieldLabel } from "@/components/ui/field"
 import { Input } from "@/components/ui/input"
 import { Button } from "@/components/ui/button"
 import { useId, useState } from "react"
+import { ChevronDown, SlidersHorizontal } from "lucide-react"
+import { NARROW, useMediaQuery } from "@/lib/use-media"
+import { cn } from "@/lib/utils"
 import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { RESPONSE_REASONS } from "./reasons"
 
@@ -22,6 +25,8 @@ export function HistoryFilters({ onApply, logs = false, summary = false, reasons
   const id = useId()
   const context = useConsoleContext()
   const [draft, setDraft] = useState<Record<string, string>>({})
+  const narrow = useMediaQuery(NARROW)
+  const [shown, setShown] = useState(false)
   const sources: Record<string, OptionSource | undefined> = {
     userId: context.has("identity.users") ? optionSource(users, row => ({ value: row.id, label: row.name })) : undefined,
     apiKeyId: context.has("identity.api-keys") ? optionSource(apiKeys, row => ({ value: row.id, label: `${row.name} · ${row.prefix}` }), { userId: draft.userId || undefined }) : undefined,
@@ -44,7 +49,15 @@ export function HistoryFilters({ onApply, logs = false, summary = false, reasons
     if (logs && draft.status) result.status = Number(draft.status)
     onApply(result)
   }
-  return <form onSubmit={apply} className="flex flex-col gap-3">
+  // Ten stacked fields are a screen and a half on a phone, above the figures
+  // the page is for; there they fold behind one button.
+  const active = Object.values(draft).filter(value => value?.trim()).length
+  return <div data-slot="card" className="rounded-2xl bg-card p-3 ring-1 ring-foreground/10 sm:p-4">
+  {narrow ? <Button type="button" variant="ghost" size="sm" className="w-full justify-between" aria-expanded={shown} aria-controls={`${id}-filters`} onClick={() => setShown(!shown)}>
+    <span className="flex items-center gap-2"><SlidersHorizontal aria-hidden="true" />{t("observation.apply")}{active ? <span className="tabular-nums text-muted-foreground">{active}</span> : null}</span>
+    <ChevronDown className={cn("transition-transform", shown && "rotate-180")} aria-hidden="true" />
+  </Button> : null}
+  <form id={`${id}-filters`} onSubmit={apply} hidden={narrow && !shown} className={cn("flex flex-col gap-3", narrow && "mt-3")}>
     <FieldGroup className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
       {["fromMs", "toMs", ...fields, ...(logs ? ["status"] : [])].map(name => <Field key={name}>
         <FieldLabel htmlFor={`${id}-${name}`}>{t(`observation.${name}`)}</FieldLabel>
@@ -63,4 +76,5 @@ export function HistoryFilters({ onApply, logs = false, summary = false, reasons
     </FieldGroup>
     <div className="flex gap-2"><Button type="submit" size="sm">{t("observation.apply")}</Button><Button type="button" size="sm" variant="outline" onClick={() => { setDraft({}); onApply({}) }}>{t("observation.reset")}</Button></div>
   </form>
+  </div>
 }

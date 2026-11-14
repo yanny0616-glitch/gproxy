@@ -1,4 +1,4 @@
-import { ChevronRight } from "lucide-react"
+import { ArrowDown, ArrowUp, ChevronRight, Pencil, Plus, Sparkles, Trash2 } from "lucide-react"
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible"
 import { Pagination } from "@/components/data-table"
 import { usePagination } from "@/lib/use-pagination"
@@ -13,12 +13,12 @@ import { ConfirmButton } from "@/components/confirm"
 import { EmptyNotice, ErrorNotice, QueryState } from "@/components/state"
 import { Button } from "@/components/ui/button"
 import { Badge } from "@/components/ui/badge"
-import { Card, CardContent, CardFooter, CardHeader, CardTitle } from "@/components/ui/card"
 import { Dialog, DialogBody, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog"
 import { FieldDescription, FieldGroup } from "@/components/ui/field"
 import { RuleForm, RuleSelect, RuleSetSelect, type SetChoice } from "./rule-form"
 
 import { ruleKind } from "./rule-kind"
+import { cn } from "@/lib/utils"
 
 type Props = { sets: RuleSetDto[]; availableSets?: RuleSetDto[]; attachments?: ProviderRuleSetDto[]; providerId?: string; providerName?: string; defaultSetId: string }
 const ordered = (a: RewriteRuleDto, b: RewriteRuleDto) => a.sortOrder - b.sortOrder || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0)
@@ -69,25 +69,42 @@ export function RulesEditor({ sets, availableSets = sets, attachments = [], prov
   const apply = useMutation({ mutationFn: async ({ setId, preset }: { setId: string; preset: string }) => { await ensureTarget(setId); return applyPreset(setId, preset) }, onSuccess: async () => { setShowPresets(false); await invalidate(); toast.success(t("toast.saved")) } })
   const busy = save.isPending || remove.isPending || move.isPending || apply.isPending
   const active = (row: RewriteRuleDto) => row.enabled && sets.find(set => set.id === row.ruleSetId)?.enabled && (!providerId || attachments.some(binding => binding.providerId === providerId && binding.ruleSetId === row.ruleSetId && binding.enabled))
+  const multiple = sets.length > 1
   const summary = (row: RewriteRuleDto) => {
     if (row.action === "system_text") return JSON.parse(row.replacement).text as string
     if (row.action === "cache_breakpoint") { const config = JSON.parse(row.replacement); return `${t(`rules.protocols.${config.dialect}`)} · ${t(`rules.options.${config.target}`)}` }
     return [row.targetName || row.paths?.join(", "), row.action === "replace" ? row.pattern : t(`rules.options.${row.action}`), row.replacement].filter(Boolean).join(" · ")
   }
   return <>
-    <div className="mb-4 flex flex-wrap gap-2"><Button disabled={busy} onClick={() => { save.reset(); setEditing("new") }}>{t("create.rules")}</Button><Button variant="outline" disabled={busy} onClick={() => { apply.reset(); setShowPresets(true) }}>{t("rules.applyPreset")}</Button></div>
+    <div className="mb-4 flex flex-wrap gap-2">
+      <Button disabled={busy} onClick={() => { save.reset(); setEditing("new") }}><Plus data-icon="inline-start" />{t("create.rules")}</Button>
+      <Button variant="outline" disabled={busy} onClick={() => { apply.reset(); setShowPresets(true) }}><Sparkles data-icon="inline-start" />{t("rules.applyPreset")}</Button>
+    </div>
     {remove.error || move.error ? <ErrorNotice error={remove.error ?? move.error} /> : null}
     {sets.length ? <div className="flex flex-col gap-3">{sets.map(set => {
       const source = choices.find(choice => choice.id === set.id)
-      return <RuleGroup key={set.id} set={set} source={source} defaultOpen={sets.length === 1} renderRule={(row, index, total) => {
-        return <li key={row.id}><Card size="sm">
-          <CardHeader><CardTitle headingLevel={3}><span className="flex flex-wrap items-center gap-2"><Badge variant="secondary">{index + 1}</Badge>{t(`rules.types.${ruleKind(row)}`)}<Badge variant="outline">{t(`rules.options.${row.phase}`)}</Badge>{!row.enabled ? <Badge variant="outline">{t("values.disabled")}</Badge> : !active(row) ? <Badge variant="outline">{t("rules.inactive")}</Badge> : null}</span></CardTitle></CardHeader>
-          <CardContent className="flex flex-col gap-2">
-            <p className="whitespace-pre-wrap break-words text-sm" aria-label={t("rules.content")}>{summary(row)}</p>
-            <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground"><span>{source?.name}</span>{source?.shared ? <Badge variant="outline">{t("rules.shared")}</Badge> : null}<span>{row.filterModelPattern || t("rules.allModels")}</span></div>
-          </CardContent>
-          <CardFooter className="flex flex-wrap justify-end gap-1"><Button variant="ghost" size="sm" disabled={busy || index === 0} onClick={() => move.mutate({ row, delta: -1 })}>{t("management.moveUp")}</Button><Button variant="ghost" size="sm" disabled={busy || index === total - 1} onClick={() => move.mutate({ row, delta: 1 })}>{t("management.moveDown")}</Button><Button variant="ghost" size="sm" disabled={busy} onClick={() => { save.reset(); setEditing(row) }}>{t("actions.edit")}</Button><ConfirmButton disabled={busy} title={t("confirm.deleteTitle", { name: summary(row) })} onConfirm={() => remove.mutate(row.id)}>{t("actions.delete")}</ConfirmButton></CardFooter>
-        </Card></li>
+      return <RuleGroup key={set.id} set={set} source={source} bare={!multiple} renderRule={(row, index, total) => {
+        const off = !row.enabled || !active(row)
+        const name = summary(row)
+        // One rule is one row: its place in the order, what it does, and the
+        // four things an operator does to it — kept to icons so a long list
+        // stays a list rather than a stack of toolbars.
+        return <li key={row.id} className="flex flex-col gap-3 rounded-2xl bg-card p-3 ring-1 ring-foreground/10 sm:flex-row sm:items-start sm:p-4">
+          <div className={cn("flex min-w-0 flex-1 gap-3", off && "opacity-60")}>
+            <span aria-hidden="true" className="flex size-7 shrink-0 items-center justify-center rounded-full bg-secondary text-xs font-semibold text-secondary-foreground tabular-nums">{index + 1}</span>
+            <div className="flex min-w-0 flex-1 flex-col gap-1.5">
+              <h3 className="flex flex-wrap items-center gap-2 text-sm font-medium">{t(`rules.types.${ruleKind(row)}`)}<Badge variant="outline">{t(`rules.options.${row.phase}`)}</Badge>{!row.enabled ? <Badge variant="secondary">{t("values.disabled")}</Badge> : !active(row) ? <Badge variant="secondary">{t("rules.inactive")}</Badge> : null}</h3>
+              <p className="line-clamp-4 whitespace-pre-wrap break-words font-mono text-[0.8125rem] leading-relaxed" aria-label={t("rules.content")}>{name}</p>
+              <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted-foreground">{multiple ? <span>{source?.name}</span> : null}{source?.shared ? <Badge variant="outline">{t("rules.shared")}</Badge> : null}<span>{row.filterModelPattern || t("rules.allModels")}</span></div>
+            </div>
+          </div>
+          <div className="flex shrink-0 items-center justify-end gap-0.5 max-sm:border-t max-sm:pt-2">
+            <Button variant="ghost" size="icon-sm" title={t("management.moveUp")} aria-label={`${t("management.moveUp")}: ${name}`} disabled={busy || index === 0} onClick={() => move.mutate({ row, delta: -1 })}><ArrowUp /></Button>
+            <Button variant="ghost" size="icon-sm" title={t("management.moveDown")} aria-label={`${t("management.moveDown")}: ${name}`} disabled={busy || index === total - 1} onClick={() => move.mutate({ row, delta: 1 })}><ArrowDown /></Button>
+            <Button variant="ghost" size="icon-sm" title={t("actions.edit")} aria-label={`${t("actions.edit")}: ${name}`} disabled={busy} onClick={() => { save.reset(); setEditing(row) }}><Pencil /></Button>
+            <ConfirmButton iconOnly disabled={busy} title={t("confirm.deleteTitle", { name })} onConfirm={() => remove.mutate(row.id)}><Trash2 /></ConfirmButton>
+          </div>
+        </li>
       }} />
     })}</div> : <EmptyNotice title={t("rules.empty")} />}
     {editing !== null ? <RuleForm key={editing === "new" ? "new" : editing.id} providerId={providerId} original={editing === "new" ? undefined : editing} choices={choices} remoteSets={!!providerId} defaultSetId={defaultSetId} pending={save.isPending} error={save.error} onClose={() => setEditing(null)} onSubmit={write => save.mutate(write)} /> : null}
@@ -95,20 +112,24 @@ export function RulesEditor({ sets, availableSets = sets, attachments = [], prov
   </>
 }
 
-function RuleGroup({ set, source, defaultOpen, renderRule }: { set: RuleSetDto; source?: SetChoice; defaultOpen: boolean; renderRule: (row: RewriteRuleDto, index: number, total: number) => ReactNode }) {
+function RuleGroup({ set, source, bare, renderRule }: { set: RuleSetDto; source?: SetChoice; bare: boolean; renderRule: (row: RewriteRuleDto, index: number, total: number) => ReactNode }) {
   const { t } = useTranslation()
-  const [open, setOpen] = useState(defaultOpen)
+  const [open, setOpen] = useState(bare)
   const { page, pageSize, setPage, setPageSize } = usePagination("rewrite-rules", set.id)
   const request = { ruleSetId: set.id, page, pageSize }
   const list = useQuery({ queryKey: ["admin", "/rules", "editor", request], queryFn: () => rules.list(request), enabled: open })
   const currentPage = Math.min(page, Math.max(1, Math.ceil((list.data?.total ?? 0) / pageSize)))
   if (list.data && page !== currentPage) setPage(currentPage)
-  return <Collapsible open={open} onOpenChange={setOpen} className="rounded-lg border">
+  const body = <QueryState isPending={list.isPending} error={list.error}>
+    {list.data?.items.length ? <ol start={list.data.offset + 1} className="flex flex-col gap-2.5">{list.data.items.map((row, index) => renderRule(row, list.data!.offset + index, list.data!.total))}</ol> : <EmptyNotice title={t("rules.empty")} />}
+    {(list.data?.total ?? 0) > pageSize || page > 1 ? <div className="mt-3"><Pagination page={currentPage} pageSize={pageSize} total={list.data?.total ?? 0} onPage={setPage} onPageSize={setPageSize} /></div> : null}
+  </QueryState>
+  // A lone set is the page's subject already; folding it behind its own name
+  // would only repeat the heading above.
+  if (bare) return body
+  return <Collapsible open={open} onOpenChange={setOpen} className="rounded-2xl bg-muted/40 ring-1 ring-foreground/5">
     <CollapsibleTrigger asChild><Button variant="ghost" className="group h-auto w-full justify-start whitespace-normal p-3"><ChevronRight data-icon="inline-start" className="transition-transform group-data-[state=open]:rotate-90" /><span className="min-w-0 flex-1 text-left break-words">{source?.name ?? set.name}</span>{list.data ? <Badge variant="secondary">{list.data.total}</Badge> : null}{!set.enabled ? <Badge variant="outline">{t("values.disabled")}</Badge> : null}</Button></CollapsibleTrigger>
-    <CollapsibleContent className="p-3 pt-0"><QueryState isPending={list.isPending} error={list.error}>
-      {list.data?.items.length ? <ol start={list.data.offset + 1} className="flex flex-col gap-3">{list.data.items.map((row, index) => renderRule(row, list.data!.offset + index, list.data!.total))}</ol> : <EmptyNotice title={t("rules.empty")} />}
-      <div className="mt-3"><Pagination page={currentPage} pageSize={pageSize} total={list.data?.total ?? 0} onPage={setPage} onPageSize={setPageSize} /></div>
-    </QueryState></CollapsibleContent>
+    <CollapsibleContent className="p-3 pt-0">{body}</CollapsibleContent>
   </Collapsible>
 }
 
@@ -119,11 +140,11 @@ function PresetDialog({ choices, remoteSets, defaultSetId, pending, error, onClo
   const presets = useQuery({ queryKey: ["rule-presets"], queryFn: rulePresets })
   return <Dialog open onOpenChange={open => { if (!open && !pending) onClose() }}><DialogContent closeLabel={t("actions.close")} aria-describedby={undefined}>
     <DialogHeader><DialogTitle>{t("rules.applyPreset")}</DialogTitle></DialogHeader>
-    <DialogBody><QueryState isPending={presets.isPending} error={presets.error}><FieldGroup>
+    <DialogBody><QueryState isPending={presets.isPending} error={presets.error}><FieldGroup className="sm:grid-cols-1">
       <RuleSetSelect value={setId} choices={choices} remote={remoteSets} onChange={setSetId} disabled={pending} />
       <RuleSelect label={t("rules.preset")} value={preset} options={(presets.data ?? []).map(preset => ({ value: preset.id, label: preset.name }))} onChange={setPreset} disabled={pending} />
       <FieldDescription>{t("rules.presetConfirm")}</FieldDescription>
     </FieldGroup></QueryState>{error ? <ErrorNotice error={error} /> : null}</DialogBody>
-    <DialogFooter><Button disabled={pending || !preset} onClick={() => onSubmit(setId, preset)}>{t("rules.apply")}</Button></DialogFooter>
+    <DialogFooter><Button variant="outline" disabled={pending} onClick={onClose}>{t("actions.cancel")}</Button><Button disabled={pending || !preset} onClick={() => onSubmit(setId, preset)}>{t("rules.apply")}</Button></DialogFooter>
   </DialogContent></Dialog>
 }

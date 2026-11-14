@@ -1,6 +1,6 @@
 import { ModelMetadataImport } from "./model-metadata-import"
 import { usePagination } from "@/lib/use-pagination"
-import { useState } from "react"
+import { useState, type ReactNode } from "react"
 import { BadgeDollarSign, Info, ListChecks, Pencil, Plus, Search, Trash2 } from "lucide-react"
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 import { useTranslation } from "react-i18next"
@@ -23,12 +23,21 @@ import { Separator } from "@/components/ui/separator"
 import { Badge } from "@/components/ui/badge"
 import { InputGroup, InputGroupAddon, InputGroupInput } from "@/components/ui/input-group"
 import { ModelCapabilities, ModelIdentity, ModelLimits, ModelSummaryCard } from "@/components/providers/model-summary"
-import { Dialog, DialogBody, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog"
+import { Dialog, DialogBody, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog"
 import { ModelPricingDialog } from "@/pages/providers/model-pricing"
 
 type Row = { priceRules?: PriceRuleDto[]; id?: string; name: string; metadata: Record<string, unknown>; providers?: CatalogProviderDto[]; defaults?: DefaultModelDto | null }
 const metadataFields = ["display_name", "description", "context_window", "max_output_tokens", "input_modalities", "output_modalities", "supported_parameters"] as const
-const strings = (value: unknown) => Array.isArray(value) ? value.join(", ") : "—"
+
+/** A list from model metadata, as chips: easier to scan than a comma run. */
+function Tags({ value }: { value: unknown }) {
+  return Array.isArray(value) && value.length ? <div className="flex flex-wrap gap-1">{value.map(item => <Badge key={String(item)} variant="secondary">{String(item)}</Badge>)}</div> : <span className="text-muted-foreground">—</span>
+}
+
+/** An empty section inside a dialog: one quiet line, not a full empty state. */
+function Quiet({ children }: { children: ReactNode }) {
+  return <p className="rounded-2xl bg-muted/50 px-4 py-3 text-sm text-muted-foreground">{children}</p>
+}
 
 function ConfiguredPrice({ rules, rates }: { rules: readonly PriceRuleDto[]; rates: readonly PriceRateDto[] }) {
   const { t } = useTranslation()
@@ -46,7 +55,7 @@ function ModelProviders({ providers }: { providers: readonly CatalogProviderDto[
 }
 
 export function ModelCatalogPage() {
-  const { t } = useTranslation(), client = useQueryClient()
+  const { t, i18n } = useTranslation(), client = useQueryClient()
   const [importing, setImporting] = useState(false)
   const [search, setSearch] = useState("")
   const { page, pageSize, setPage, setPageSize } = usePagination("model-catalog", search)
@@ -131,22 +140,39 @@ export function ModelCatalogPage() {
     </QueryState>
     {editing ? <RecordDialog open mode={editing.name ? "edit" : "create"} onOpenChange={open => { if (!open && !save.isPending) setEditing(null) }} title={t("actions.edit")} fields={fields} original={{ name: editing.name, ...editing.metadata }} pending={save.isPending} error={save.error} onSubmit={body => save.mutate(body)} /> : null}
     {pricing ? <ModelPricingDialog providerId={null} model={pricing} onClose={() => setPricing(null)} /> : null}
-    {detail ? <Dialog open onOpenChange={open => { if (!open) setDetail(null) }}><DialogContent className="sm:max-w-3xl" aria-describedby={undefined}><DialogHeader><DialogTitle>{detail.name}</DialogTitle></DialogHeader><DialogBody>
-      <div className="mb-3 flex flex-wrap items-center gap-2"><span className="text-sm text-muted-foreground">{t("catalog.providerInstances")}</span><ModelProviders providers={detail.providers ?? []} /></div>
-      <div className="mb-3 flex flex-wrap gap-2">{detail.defaults?.pricing ? <Button disabled={apply.isPending} onClick={() => apply.mutate(detail)}>{t("catalog.applyPrice")}</Button> : null}{detail.id ? <ConfirmButton title={t("confirm.deleteTitle", { name: detail.name })} disabled={remove.isPending} onConfirm={() => remove.mutate(detail.id!, { onSuccess: () => setDetail(null) })}>{t("actions.delete")}</ConfirmButton> : null}</div>
-      {apply.error || remove.error ? <ErrorNotice error={apply.error || remove.error} /> : null}
-      <p className="mb-3 whitespace-pre-wrap text-sm">{String(detail.metadata.description ?? "")}</p>
-      <DataTable rows={detailRates} rowKey={r => r.id} empty={<EmptyNotice title={t("state.emptyTitle")} />} columns={[
-        { key: "metric", header: t("modelUI.priceFields.metric"), cell: r => t(`modelUI.metrics.${r.metric}`, { defaultValue: r.metric }) },
-        { key: "value", header: t("modelUI.priceFields.value"), cell: r => `${r.value} ${detailRules.find(rule => rule.id === r.priceRuleId)?.currency ?? "USD"} / ${r.unitQuantity} ${t(`modelUI.units.${r.unit}`)}` },
-      ]} />
-      <dl className="my-4 flex flex-col gap-2 text-sm">{["input_modalities", "output_modalities", "supported_parameters"].map(key => <div key={key}><dt className="text-muted-foreground">{t(`catalog.${key}`)}</dt><dd className="break-words">{strings(detail.metadata[key])}</dd></div>)}</dl>
-      <h3 className="my-3 text-sm font-medium">{t("modelUI.tiers")}</h3>
-      <QueryState isPending={savedTiers.isPending} error={savedTiers.error}><DataTable rows={detailTiers} rowKey={r => r.id} empty={<EmptyNotice title={t("state.emptyTitle")} />} columns={[
-        { key: "threshold", header: t("modelUI.priceFields.minPromptTokens"), cell: r => r.minPromptTokens ?? 0 },
-        { key: "service", header: t("modelUI.priceFields.serviceTier"), cell: r => r.serviceTier ?? "—" },
-        { key: "rates", header: t("modelUI.rates"), cell: r => <div className="whitespace-normal">{Object.entries(r).filter(([key, value]) => key.endsWith("PerMillion") && value != null).map(([key, value]) => <div key={key}>{t(`modelUI.priceFields.${key}`, { defaultValue: key })}: {String(value)}</div>)}</div> },
-      ]} /></QueryState>
-    </DialogBody></DialogContent></Dialog> : null}
+    {detail ? <Dialog open onOpenChange={open => { if (!open) setDetail(null) }}><DialogContent className="sm:max-w-2xl" closeLabel={t("actions.close")} aria-describedby={undefined}>
+      <DialogHeader><DialogTitle className="break-all font-mono">{detail.name}</DialogTitle></DialogHeader>
+      <DialogBody><div className="flex flex-col gap-5">
+        {apply.error || remove.error ? <ErrorNotice error={apply.error || remove.error} /> : null}
+        {detail.metadata.description ? <p className="whitespace-pre-wrap text-sm text-muted-foreground">{String(detail.metadata.description)}</p> : null}
+        <dl className="grid grid-cols-2 gap-3">{(["context_window", "max_output_tokens"] as const).map(key => <div key={key} className="rounded-2xl bg-muted/60 px-4 py-3">
+          <dt className="text-xs text-muted-foreground">{t(`catalog.${key}`)}</dt>
+          <dd className="mt-1 font-mono text-lg font-semibold tabular-nums">{typeof detail.metadata[key] === "number" ? (detail.metadata[key] as number).toLocaleString(i18n.language) : "—"}</dd>
+        </div>)}</dl>
+        <dl className="grid gap-x-6 gap-y-3 text-sm sm:grid-cols-[auto_minmax(0,1fr)] sm:items-baseline">
+          {(["input_modalities", "output_modalities", "supported_parameters"] as const).map(key => <div key={key} className="contents"><dt className="text-muted-foreground">{t(`catalog.${key}`)}</dt><dd><Tags value={detail.metadata[key]} /></dd></div>)}
+          <div className="contents"><dt className="text-muted-foreground">{t("catalog.providerInstances")}</dt><dd><ModelProviders providers={detail.providers ?? []} /></dd></div>
+        </dl>
+        <section className="flex flex-col gap-2">
+          <h3 className="text-sm font-medium">{t("modelUI.rates")}</h3>
+          {detailRates.length ? <DataTable rows={detailRates} rowKey={r => r.id} empty={null} columns={[
+            { key: "metric", header: t("modelUI.priceFields.metric"), cell: r => t(`modelUI.metrics.${r.metric}`, { defaultValue: r.metric }) },
+            { key: "value", header: t("modelUI.priceFields.value"), cell: r => `${r.value} ${detailRules.find(rule => rule.id === r.priceRuleId)?.currency ?? "USD"} / ${r.unitQuantity} ${t(`modelUI.units.${r.unit}`)}` },
+          ]} /> : <Quiet>{t("state.emptyTitle")}</Quiet>}
+        </section>
+        <section className="flex flex-col gap-2">
+          <h3 className="text-sm font-medium">{t("modelUI.tiers")}</h3>
+          <QueryState isPending={savedTiers.isPending} error={savedTiers.error}>{detailTiers.length ? <DataTable rows={detailTiers} rowKey={r => r.id} empty={null} columns={[
+            { key: "threshold", header: t("modelUI.priceFields.minPromptTokens"), cell: r => r.minPromptTokens ?? 0 },
+            { key: "service", header: t("modelUI.priceFields.serviceTier"), cell: r => r.serviceTier ?? "—" },
+            { key: "rates", header: t("modelUI.rates"), cell: r => <div className="whitespace-normal">{Object.entries(r).filter(([key, value]) => key.endsWith("PerMillion") && value != null).map(([key, value]) => <div key={key}>{t(`modelUI.priceFields.${key}`, { defaultValue: key })}: {String(value)}</div>)}</div> },
+          ]} /> : <Quiet>{t("state.emptyTitle")}</Quiet>}</QueryState>
+        </section>
+      </div></DialogBody>
+      {detail.defaults?.pricing || detail.id ? <DialogFooter>
+        {detail.id ? <ConfirmButton variant="outline" title={t("confirm.deleteTitle", { name: detail.name })} disabled={remove.isPending} onConfirm={() => remove.mutate(detail.id!, { onSuccess: () => setDetail(null) })}><Trash2 data-icon="inline-start" />{t("actions.delete")}</ConfirmButton> : null}
+        {detail.defaults?.pricing ? <Button disabled={apply.isPending} onClick={() => apply.mutate(detail)}><BadgeDollarSign data-icon="inline-start" />{t("catalog.applyPrice")}</Button> : null}
+      </DialogFooter> : null}
+    </DialogContent></Dialog> : null}
   </Page>
 }

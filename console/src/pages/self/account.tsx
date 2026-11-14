@@ -188,11 +188,11 @@ export function AccountPage() {
     <Page>
       <PageHeader title={t("nav.account")} />
       {context.has(SELF_PASSWORD_CHANGE) ? (
-        <PageSection title={t("account.password")}>
+        <PageSection framed title={t("account.password")}>
           <PasswordCard />
         </PageSection>
       ) : null}
-      <PageSection title={t("account.scopes")}>
+      <PageSection framed title={t("account.scopes")}>
         <ScopesCard />
       </PageSection>
       <PageSection title={t("account.sessions")}>

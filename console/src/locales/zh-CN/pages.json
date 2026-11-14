@@ -408,7 +408,6 @@
     "allModels": "所有模型",
     "advancedBindings": "高级：规则集关联",
     "inactive": "此组规则未启用",
-    "title": "规则 · {{name}}",
     "preset": "选择预设",
     "apply": "应用预设",
     "presetConfirm": "用所选预设替换此规则集中的全部规则？",
@@ -954,7 +953,6 @@
     "budget": "费用预算",
     "local": "本地限额",
     "basic": "基本设置",
-    "upstream": "上游额度",
     "notRunning": "当前凭证未参与调度，暂不展示生效限额用量。",
     "readOnly": "这里显示实际生效的限额，由实例管理员修改。",
     "defaultRule": "默认限额",
@@ -1221,5 +1219,17 @@
     "progress": "正在下载字体… {{progress}}%",
     "download": "下载界面字体",
     "remove": "删除字体并使用系统字体"
+  },
+  "credentialUsage": {
+    "allProviders": "全部",
+    "search": "搜索凭证",
+    "refresh": "刷新",
+    "refreshAll": "全部刷新",
+    "details": "详情",
+    "blocked": "冷却中",
+    "updatedAt": "更新于 {{at}}",
+    "noCredentials": "还没有任何凭证",
+    "noMatch": "没有符合条件的凭证",
+    "open": "查看凭证用量"
   }
 }

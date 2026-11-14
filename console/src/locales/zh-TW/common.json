@@ -1,5 +1,7 @@
 {
   "shell": {
+    "more": "更多",
+    "quickNavigation": "快捷導覽",
     "personal": "個人",
     "admin": "管理",
     "navigation": "導覽",
@@ -9,6 +11,7 @@
     "resizePanel": "調整{{name}}寬度"
   },
   "signIn": {
+    "welcome": "歡迎回來",
     "title": "登入"
   },
   "actions": {
@@ -92,6 +95,7 @@
   },
   "theme": {
     "label": "主題",
+    "cute": "可愛主題",
     "system": "跟隨系統",
     "light": "淺色主題",
     "dark": "深色主題"

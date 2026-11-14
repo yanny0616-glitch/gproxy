@@ -17,6 +17,7 @@
     "audit": "Audit",
     "providers": "Providers",
     "credentials": "Credentials",
+    "credential-usage": "Credential usage",
     "provider-models": "Models",
     "settings": "Global settings",
     "tokenizer": "Vocabularies",

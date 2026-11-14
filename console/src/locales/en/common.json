@@ -1,5 +1,7 @@
 {
   "shell": {
+    "more": "More",
+    "quickNavigation": "Quick navigation",
     "personal": "Personal",
     "admin": "Admin",
     "navigation": "Navigation",
@@ -9,6 +11,7 @@
     "resizePanel": "Resize {{name}}"
   },
   "signIn": {
+    "welcome": "Welcome back",
     "title": "Sign in"
   },
   "actions": {
@@ -92,6 +95,7 @@
   },
   "theme": {
     "label": "Theme",
+    "cute": "Cute theme",
     "system": "Follow system",
     "light": "Light theme",
     "dark": "Dark theme"

@@ -408,7 +408,6 @@
     "allModels": "所有模型",
     "advancedBindings": "進階：規則集關聯",
     "inactive": "此組規則未啟用",
-    "title": "規則 · {{name}}",
     "preset": "選擇預設",
     "apply": "套用預設",
     "presetConfirm": "使用所選預設取代此規則集內的全部規則？",
@@ -954,7 +953,6 @@
     "budget": "費用預算",
     "local": "本機限額",
     "basic": "基本設定",
-    "upstream": "上游額度",
     "notRunning": "目前憑證未參與排程，暫不顯示生效限額用量。",
     "readOnly": "這裡顯示實際生效的限額，由執行個體管理員修改。",
     "defaultRule": "預設限額",
@@ -1221,5 +1219,17 @@
     "progress": "正在下載字型… {{progress}}%",
     "download": "下載介面字型",
     "remove": "刪除字型並使用系統字型"
+  },
+  "credentialUsage": {
+    "allProviders": "全部",
+    "search": "搜尋憑證",
+    "refresh": "重新整理",
+    "refreshAll": "全部重新整理",
+    "details": "詳情",
+    "blocked": "冷卻中",
+    "updatedAt": "更新於 {{at}}",
+    "noCredentials": "還沒有任何憑證",
+    "noMatch": "沒有符合條件的憑證",
+    "open": "檢視憑證用量"
   }
 }

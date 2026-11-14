@@ -36,6 +36,7 @@ import {
   SelectValue,
 } from "@/components/ui/select"
 import { Switch } from "@/components/ui/switch"
+import { useMediaQuery } from "@/lib/use-media"
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { StringList } from "@/pages/providers/config-controls"
 import { groups, settingsPatch, type SettingField } from "@/pages/settings/schema"
@@ -53,6 +54,7 @@ export function SettingsPage() {
   }
   const data = useQuery({ queryKey: SETTINGS_KEY, queryFn: readSettings })
   const info = useQuery({ queryKey: INFO_KEY, queryFn: instanceInfo })
+  const wide = useMediaQuery("(min-width: 64rem)")
   return (
     <Page>
       <PageHeader
@@ -66,8 +68,9 @@ export function SettingsPage() {
           ) : null
         }
       />
-      <Tabs value={tab} onValueChange={setTab} className="gap-6">
-        <TabsList variant="line" className="max-w-full">
+      {/* Wide screens get the groups as a side menu next to the form; a phone keeps a row of tabs that scrolls. */}
+      <Tabs value={tab} onValueChange={setTab} orientation={wide ? "vertical" : "horizontal"} className="gap-6 lg:items-start">
+        <TabsList variant={wide ? "default" : "line"} className={wide ? "gp-panel sticky top-20 w-52 shrink-0 items-stretch gap-1 rounded-2xl bg-card p-2 ring-1 ring-foreground/10 [&>[data-slot=tabs-trigger]]:h-9 [&>[data-slot=tabs-trigger]]:justify-start [&>[data-slot=tabs-trigger]]:px-3" : "max-w-full"}>
           {groups.map((group) => (
             <TabsTrigger key={group.id} value={group.id}>
               {t(`settingsGroup.${group.id}`)}
@@ -76,6 +79,7 @@ export function SettingsPage() {
           {inShell ? <TabsTrigger value="application">{t("shellPreferences.title")}</TabsTrigger> : null}
           {canTransfer ? <TabsTrigger value="transfer">{t("nav.transfer")}</TabsTrigger> : null}
         </TabsList>
+        <div className="flex min-w-0 flex-1 flex-col gap-6">
         <div hidden={tab === "transfer" || tab === "application"}>
           <QueryState isPending={data.isPending} error={data.error}>
             {data.data ? <SettingsForm key={data.data.instance.configRevision} original={data.data} /> : null}
@@ -84,6 +88,7 @@ export function SettingsPage() {
         {!inShell && info.data?.fontManagement && tab === "general" ? <FontSettings /> : null}
         {inShell ? <TabsContent value="application"><ApplicationSettings /></TabsContent> : null}
         {canTransfer ? <TabsContent value="transfer"><TransferPanel /></TabsContent> : null}
+        </div>
       </Tabs>
     </Page>
   )
@@ -204,7 +209,7 @@ function SettingsForm({ original }: { original: SettingsDto }) {
     )
   }
   return (
-    <form onSubmit={submit} className="flex min-w-0 flex-col gap-6">
+    <form onSubmit={submit} data-slot="card" className="flex min-w-0 flex-col gap-6 rounded-2xl bg-card p-4 ring-1 ring-foreground/10 sm:p-6">
       {saved.error ? <ErrorNotice error={saved.error} /> : null}
       {groups.map((group) => (
         <TabsContent key={group.id} value={group.id} forceMount className="data-[state=inactive]:hidden">
@@ -252,7 +257,8 @@ function SettingsForm({ original }: { original: SettingsDto }) {
           </FieldGroup>
         </TabsContent>
       ))}
-      <div className="sticky bottom-0 flex justify-end gap-2 border-t bg-background py-3">
+      {/* On a phone the bar parks above the fixed tab bar instead of underneath it. */}
+      <div className="sticky bottom-[calc(3.5rem+env(safe-area-inset-bottom))] -mx-4 -mb-4 flex justify-end gap-2 rounded-b-2xl border-t bg-card px-4 py-3 sm:-mx-6 sm:-mb-6 sm:px-6 lg:bottom-0">
         <Button
           type="button"
           variant="outline"

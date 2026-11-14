@@ -2,12 +2,12 @@ import { invalidateConfiguration } from "@/api/invalidation"
 import { QuotasPanel } from "@/pages/quotas"
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 import { useTranslation } from "react-i18next"
-import { Boxes, KeyRound, ListChecks, Route, Settings2 } from "lucide-react"
+import { Boxes, KeyRound, ListChecks, Route, Settings2, Trash2 } from "lucide-react"
 import { toast } from "sonner"
 import { channels, providers, providerPath } from "@/api/configuration"
 import type { ChannelDescriptor, ProviderDto } from "@/generated/sdk"
 import { ConfirmButton } from "@/components/confirm"
-import { Page, PageHeader, PageSection } from "@/components/page"
+import { Page, PageSection } from "@/components/page"
 import { ProviderForm } from "@/pages/providers/provider-form"
 import { ErrorNotice, QueryState } from "@/components/state"
 import { Badge } from "@/components/ui/badge"
@@ -53,15 +53,23 @@ function ProviderDetail({ provider, catalog, tab }: { provider: ProviderDto; cat
   })
   return (
     <Page>
-      <PageHeader
-        title={provider.displayName ?? provider.name}
-        actions={<>
-          <Badge variant="outline">{channel?.displayName ?? provider.channel}</Badge>
-          <Switch aria-label={t("fields.enabled")} checked={provider.enabled} disabled={update.isPending} onCheckedChange={(enabled) => update.mutate({ enabled })} />
-          <ConfirmButton title={t("confirm.deleteTitle", { name: provider.displayName ?? provider.name })} disabled={remove.isPending} onConfirm={() => remove.mutate()}>{t("actions.delete")}</ConfirmButton>
-        </>}
-      />
-      <p className="break-all text-sm text-muted-foreground">{t("providers.routePrefix")}: <code>/{provider.name}</code></p>
+      <header className="flex flex-wrap items-center gap-x-4 gap-y-3">
+        <span aria-hidden="true" className="flex size-14 shrink-0 items-center justify-center rounded-2xl bg-sidebar-accent text-xl font-semibold text-sidebar-primary uppercase">{(provider.displayName ?? provider.name).slice(0, 1)}</span>
+        <div className="min-w-0 flex-1 basis-48">
+          <h1 className="text-2xl font-semibold tracking-tight wrap-anywhere">{provider.displayName ?? provider.name}</h1>
+          <p className="mt-1 flex flex-wrap items-center gap-2 text-sm text-muted-foreground">
+            <Badge variant="secondary">{channel?.displayName ?? provider.channel}</Badge>
+            <span className="break-all">{t("providers.routePrefix")}: <code className="text-foreground">/{provider.name}</code></span>
+          </p>
+        </div>
+        <div className="flex items-center gap-3">
+          <label className="flex items-center gap-2 text-sm">
+            <Switch aria-label={t("fields.enabled")} checked={provider.enabled} disabled={update.isPending} onCheckedChange={(enabled) => update.mutate({ enabled })} />
+            <span aria-hidden="true" className={provider.enabled ? "text-state-healthy" : "text-muted-foreground"}>{t(provider.enabled ? "fields.enabled" : "values.disabled")}</span>
+          </label>
+          <ConfirmButton title={t("confirm.deleteTitle", { name: provider.displayName ?? provider.name })} disabled={remove.isPending} onConfirm={() => remove.mutate()}><Trash2 data-icon="inline-start" />{t("actions.delete")}</ConfirmButton>
+        </div>
+      </header>
       {update.error ? <ErrorNotice error={update.error} /> : null}
       {remove.error ? <ErrorNotice error={remove.error} /> : null}
       <Tabs value={tab} onValueChange={(value) => navigate(`${providerPath(provider.id)}/${value}`)} className="gap-6">

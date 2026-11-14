@@ -68,13 +68,13 @@ export function UpdatePage() {
   const busy = signatureSyncing || checked.isPending || installed.isPending || saved.isPending || signature.isPending || !!progress.data
   const notesUrl = report?.notes_url && /^https?:\/\//.test(report.notes_url) ? report.notes_url : null
   return <Page>
-    <PageHeader title={t("nav.update")} actions={<Link to="/settings" className="text-sm underline">{t("nav.settings")}</Link>} />
-    <QueryState isPending={info.isPending} error={info.error}><p>{t("update.current")} <Badge variant="outline">{info.data?.version}</Badge> <code title={info.data?.hash}>{info.data?.hash.slice(0, 12)}</code></p></QueryState>
+    <PageHeader title={t("nav.update")} actions={<Button variant="outline" asChild><Link to="/settings">{t("nav.settings")}</Link></Button>} />
+    <QueryState isPending={info.isPending} error={info.error} rows={1}><p data-slot="card" className="flex flex-wrap items-center gap-2 rounded-2xl bg-card p-4 ring-1 ring-foreground/10"><span className="text-muted-foreground">{t("update.current")}</span><Badge variant="secondary" className="text-sm">{info.data?.version}</Badge><code className="text-xs text-muted-foreground" title={info.data?.hash}>{info.data?.hash.slice(0, 12)}</code></p></QueryState>
     {unsupported ? <EmptyNotice title={t("update.unsupported")} /> : <QueryState isPending={schedule.isPending} error={schedule.error}>
-      <PageSection title={t("update.announcements.title")}>
+      <PageSection framed title={t("update.announcements.title")}>
         {notices.isPending ? <LoadingRows rows={1} /> : notices.error ? <ErrorNotice error={notices.error} /> : <AnnouncementList notices={notices.data ?? []} />}
       </PageSection>
-      <PageSection title={t("update.selfUpdate")}>
+      <PageSection framed title={t("update.selfUpdate")}>
         {settings.error ? <ErrorNotice error={settings.error} /> : null}
         <FieldGroup className="max-w-xl">
           <Field>

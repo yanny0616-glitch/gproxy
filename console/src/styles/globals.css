@@ -77,6 +77,8 @@
   --scrollbar-thumb-hover: color-mix(in oklch, var(--foreground) 58%, transparent);
   --scrollbar-track: color-mix(in oklch, var(--muted) 38%, transparent);
   --radius: 0.625rem;
+  /* The welcome panel on the sign-in page. */
+  --hero: linear-gradient(140deg, oklch(0.92 0.045 262), oklch(0.95 0.03 225) 60%, oklch(0.96 0.025 190));
 }
 
 .dark {
@@ -108,6 +110,43 @@
   --state-critical: oklch(0.72 0.17 27);
   --state-disabled: oklch(0.68 0 0);
   --state-info: oklch(0.74 0.12 250);
+  --hero: linear-gradient(140deg, oklch(0.3 0.06 262), oklch(0.24 0.04 235) 60%, oklch(0.22 0.03 200));
+}
+
+/* The "cute" palette: a light theme of its own (cream paper, strawberry-milk
+   primary, mint and lavender accents). Text colours stay dark enough to pass
+   WCAG AA on their backgrounds; the softness comes from hue, radius and
+   shadow rather than from low contrast. */
+.cute {
+  --sidebar: oklch(0.972 0.02 15);
+  --sidebar-foreground: oklch(0.34 0.045 10);
+  --sidebar-accent: oklch(0.925 0.05 8);
+  --sidebar-primary: oklch(0.48 0.16 8);
+  --sidebar-border: oklch(0.915 0.032 15);
+  --background: oklch(0.987 0.011 75);
+  --foreground: oklch(0.3 0.035 25);
+  --card: oklch(0.998 0.004 80);
+  --popover: oklch(0.998 0.004 80);
+  --primary: oklch(0.8 0.1 8);
+  --primary-foreground: oklch(0.27 0.07 8);
+  --secondary: oklch(0.945 0.04 175);
+  --secondary-foreground: oklch(0.3 0.06 180);
+  --muted: oklch(0.96 0.016 60);
+  --muted-foreground: oklch(0.49 0.035 30);
+  --accent: oklch(0.94 0.035 300);
+  --accent-foreground: oklch(0.32 0.08 300);
+  --destructive: oklch(0.52 0.2 22);
+  --border: oklch(0.905 0.03 30);
+  --input: oklch(0.63 0.06 12);
+  --ring: oklch(0.6 0.15 8);
+  --state-healthy: oklch(0.43 0.11 165);
+  --state-warning: oklch(0.46 0.11 70);
+  --state-critical: oklch(0.52 0.2 22);
+  --state-disabled: oklch(0.49 0.035 30);
+  --state-info: oklch(0.46 0.13 285);
+  --radius: 1rem;
+  --hero: linear-gradient(140deg, oklch(0.89 0.075 8), oklch(0.91 0.06 320) 52%, oklch(0.93 0.05 205));
+  --cute-shadow: 0 1px 2px oklch(0.6 0.1 10 / 0.06), 0 8px 24px -10px oklch(0.6 0.12 10 / 0.22);
 }
 
 /* Keep focus visible even on controls that suppress the browser outline.
@@ -115,6 +154,30 @@
 :focus-visible {
   outline: 2px solid var(--ring);
   outline-offset: 2px;
+}
+
+/* In a dialog, a switch and its label read as one row to tap rather than a
+   loose toggle in the margin. */
+[data-slot="dialog-body"] [data-slot="field"][data-orientation="horizontal"]:has(> [data-slot="switch"]) {
+  align-items: center;
+  justify-content: space-between;
+  border-radius: var(--radius);
+  background: color-mix(in oklch, var(--muted) 70%, transparent);
+  padding: 0.75rem 0.875rem;
+}
+
+/* Text fields already show focus on themselves (edge colour plus ring), so
+   the generic outline above would draw a second, heavier stroke around them.
+   Forced-colours mode drops box-shadows, so the outline comes back there. */
+:is([data-slot="input"], [data-slot="textarea"], [data-slot="select-trigger"], [data-slot="input-group-control"]):focus-visible {
+  outline: none;
+}
+
+/* The page body takes focus after a route change so a screen reader starts
+   reading there; a ring around the whole page says nothing a sighted reader
+   needs and looked like a broken border. */
+#console-main:focus-visible {
+  outline: none;
 }
 
 [data-slot="table-container"]:focus-visible {
@@ -127,6 +190,11 @@
 
 @media (forced-colors: active) {
   :focus-visible { outline-color: Highlight; }
+  :is([data-slot="input"], [data-slot="textarea"], [data-slot="select-trigger"]):focus-visible,
+  [data-slot="input-group"]:has([data-slot="input-group-control"]:focus-visible) {
+    outline: 2px solid Highlight;
+    outline-offset: 2px;
+  }
   [data-slot="switch"] { border-color: ButtonText; }
   [data-slot="switch-thumb"] { background: ButtonText; }
   [data-slot="switch"][data-state="checked"] { border-color: Highlight; }
@@ -235,6 +303,12 @@
 
 /* Coarse pointers need larger targets without changing desktop density. */
 @media (pointer: coarse) {
+  /* A text button stretched to 44px tall with its desktop padding is nearly
+     a circle; give it the width to read as a pill. */
+  [data-slot="button"]:not([data-size^="icon"]) {
+    padding-inline: 0.875rem;
+  }
+
   [data-slot="toggle-group-item"],
   [data-slot="select-trigger"] {
     min-width: 44px;
@@ -244,5 +318,203 @@
   [data-slot="input"],
   [data-slot="input-group"] {
     min-height: 44px;
+  }
+}
+
+/* —— Cute theme: shape and depth ——
+   Everything below is scoped to `.cute`, so the default light and dark
+   themes render exactly as upstream ships them. */
+html.cute,
+html.cute:lang(zh-CN),
+html.cute:lang(zh-TW) {
+  font-family: ui-rounded, "SF Pro Rounded", "Hiragino Maru Gothic ProN", "Yuanti SC",
+    "Noto Sans SC Variable", "Noto Sans Variable", sans-serif;
+}
+
+.cute body {
+  background-color: var(--background);
+  background-image:
+    radial-gradient(60rem 32rem at 100% -10%, oklch(0.93 0.06 8 / 0.55), transparent 60%),
+    radial-gradient(48rem 30rem at -10% 110%, oklch(0.94 0.05 175 / 0.5), transparent 60%),
+    radial-gradient(40rem 26rem at 50% 120%, oklch(0.94 0.045 300 / 0.4), transparent 60%);
+  background-attachment: fixed;
+}
+
+.cute .gp-panel {
+  box-shadow: var(--cute-shadow);
+  --tw-ring-color: color-mix(in oklch, var(--primary) 30%, transparent);
+}
+
+.cute [data-slot="card"] {
+  box-shadow: var(--cute-shadow);
+  --tw-ring-color: color-mix(in oklch, var(--primary) 30%, transparent);
+}
+
+.cute [data-slot="button"],
+.cute [data-slot="badge"],
+.cute [data-slot="toggle-group-item"],
+.cute [data-slot="tabs-list"],
+.cute [data-slot="tabs-trigger"] {
+  border-radius: 999px;
+}
+
+/* A chosen option in a segmented choice has to read as chosen at a glance;
+   upstream's faint tint disappears against this theme's warm surfaces. */
+.cute [data-slot="toggle-group-item"][data-state="on"] {
+  border-color: transparent;
+  background: var(--primary);
+  color: var(--primary-foreground);
+  font-weight: 600;
+}
+
+.cute [data-slot="button"][data-variant="default"] {
+  box-shadow: 0 6px 14px -8px oklch(0.6 0.16 8 / 0.7);
+}
+
+.cute [data-slot="button"][data-variant="outline"] {
+  border-color: color-mix(in oklch, var(--primary) 55%, var(--border));
+  background: var(--card);
+}
+
+/* Chunkier, friendlier controls: upstream's 32px fields read as a dense
+   admin form, which is the look this theme is leaving behind. */
+.cute [data-slot="input"],
+.cute [data-slot="input-group"],
+.cute [data-slot="select-trigger"]:not([data-size="sm"]) {
+  min-height: 2.5rem;
+  border-radius: 0.75rem;
+}
+
+.cute [data-slot="input"],
+.cute [data-slot="select-trigger"]:not([data-size="sm"]) {
+  padding-inline: 0.875rem;
+}
+
+.cute [data-slot="textarea"] {
+  border-radius: 0.75rem;
+  padding: 0.625rem 0.875rem;
+}
+
+.cute [data-slot="button"][data-size="default"] {
+  min-height: 2.25rem;
+  padding-inline: 1rem;
+}
+
+.cute [data-slot="button"][data-size="lg"] {
+  min-height: 2.75rem;
+  padding-inline: 1.25rem;
+}
+
+.cute [data-slot="field-label"] {
+  font-weight: 500;
+}
+
+/* Fields are soft filled wells rather than outlined boxes: a faint tinted
+   fill with a hairline edge at rest, lifting to a white surface with a thin
+   rose edge and a wide, pale halo on focus. The halo replaces upstream's 3px
+   ring, which at this theme's saturation read as a heavy pink stroke. */
+.cute [data-slot="input"],
+.cute [data-slot="textarea"],
+.cute [data-slot="select-trigger"],
+.cute [data-slot="input-group"] {
+  border-color: oklch(0.87 0.03 20);
+  background: oklch(0.978 0.011 45);
+  box-shadow: inset 0 1px 2px oklch(0.55 0.08 15 / 0.05);
+  transition: border-color 0.15s, box-shadow 0.15s, background-color 0.15s;
+}
+
+.cute [data-slot="input"]:hover,
+.cute [data-slot="textarea"]:hover,
+.cute [data-slot="select-trigger"]:hover,
+.cute [data-slot="input-group"]:hover {
+  border-color: oklch(0.8 0.06 12);
+}
+
+.cute [data-slot="input"]:focus-visible,
+.cute [data-slot="textarea"]:focus-visible,
+.cute [data-slot="select-trigger"]:focus-visible,
+.cute [data-slot="select-trigger"][data-state="open"],
+.cute [data-slot="input-group"]:has([data-slot="input-group-control"]:focus-visible) {
+  border-color: oklch(0.7 0.14 8);
+  background: var(--card);
+  box-shadow: 0 0 0 4px oklch(0.82 0.09 8 / 0.24);
+}
+
+.cute [data-slot="input"][aria-invalid="true"],
+.cute [data-slot="textarea"][aria-invalid="true"],
+.cute [data-slot="select-trigger"][aria-invalid="true"],
+.cute [data-slot="input-group"]:has([aria-invalid="true"]) {
+  border-color: var(--destructive);
+  box-shadow: 0 0 0 4px color-mix(in oklch, var(--destructive) 14%, transparent);
+}
+
+.cute :is([data-slot="input"], [data-slot="textarea"], [data-slot="input-group-control"])::placeholder {
+  color: oklch(0.66 0.03 30);
+}
+
+.cute [data-slot="table-container"] {
+  border-radius: var(--radius);
+  background: var(--card);
+  box-shadow: var(--cute-shadow);
+}
+
+/* The pinned actions column paints its own background so cells can scroll
+   under it; here that has to be the card's, not the page's. */
+.cute [data-slot="table-container"] :is(th, td).sticky {
+  background: var(--card);
+}
+
+.cute [data-slot="table-container"] th.sticky {
+  background: color-mix(in oklch, var(--primary) 14%, var(--card));
+}
+
+.cute [data-slot="row-card"] {
+  border-color: transparent;
+  border-radius: var(--radius);
+  box-shadow: var(--cute-shadow);
+}
+
+.cute [data-slot="table-header"] {
+  background: color-mix(in oklch, var(--primary) 14%, var(--card));
+}
+
+.cute [data-slot="table-row"]:hover {
+  background: color-mix(in oklch, var(--primary) 8%, transparent);
+}
+
+.cute [data-slot="dialog-content"],
+.cute [data-slot="alert-dialog-content"],
+.cute [data-slot="popover-content"],
+.cute [data-slot="dropdown-menu-content"],
+.cute [data-slot="select-content"] {
+  box-shadow: 0 18px 50px -18px oklch(0.55 0.14 8 / 0.35);
+}
+
+.cute [data-slot="progress"] {
+  background: color-mix(in oklch, var(--primary) 18%, var(--muted));
+}
+
+.cute ::selection {
+  background: color-mix(in oklch, var(--primary) 55%, transparent);
+}
+
+/* A row of tabs scrolls sideways on a phone instead of wrapping: wrapped, the
+   last tab sat alone on a second line and read as a different control. */
+@media (max-width: 47.9375rem) {
+  [data-slot="tabs-list"][data-variant="line"] {
+    flex-wrap: nowrap;
+    justify-content: flex-start;
+    max-width: 100%;
+    overflow-x: auto;
+    overscroll-behavior-x: contain;
+    scrollbar-width: none;
+  }
+
+  [data-slot="tabs-list"][data-variant="line"]::-webkit-scrollbar {
+    display: none;
+  }
+
+  [data-slot="tabs-list"][data-variant="line"] > [data-slot="tabs-trigger"] {
+    flex: none;
   }
 }

@@ -62,6 +62,9 @@ export type CollectionProps<D, W, P> = {
   rowActions?: (row: D) => ReactNode
   onOpen?: (row: D) => void
   onEdit?: (row: D) => void
+  /** Draws the rows itself instead of as a table — a family whose rows are
+   *  better read as cards. Paging, search, batch and the forms stay here. */
+  renderList?: (rows: D[], row: { edit: (row: D) => void; remove: (row: D) => void; checkbox: (row: D) => ReactNode }) => ReactNode
   /** Some families retire rather than delete; some cannot be deleted at all. */
   rowDeletable?: boolean
   deletable?: boolean
@@ -76,7 +79,7 @@ export type CollectionProps<D, W, P> = {
 
 export function CollectionPage<D, W, P>({
   id, family, columns, fields, rowId, rowLabel, searchable, groupByOwner, filter, embedded = false,
-  rowActions, onOpen, onEdit, deletable = true, batchRemoval, rowDeletable = deletable, creatable = true, onCreated, create, renderForm, createLabel, paginate = true, batchEnabled = fields.some(field => field.name === "enabled"),
+  rowActions, onOpen, onEdit, renderList, deletable = true, batchRemoval, rowDeletable = deletable, creatable = true, onCreated, create, renderForm, createLabel, paginate = true, batchEnabled = fields.some(field => field.name === "enabled"),
 }: CollectionProps<D, W, P>) {
   const { t } = useTranslation()
   const client = useQueryClient()
@@ -153,7 +156,11 @@ export function CollectionPage<D, W, P>({
     />
   ) : null
 
-  const renderRows = (rows: D[]) => (<DataTable paginate={false}
+  const renderRows = (rows: D[]) => renderList ? (rows.length ? renderList(rows, {
+    edit: row => onEdit ? onEdit(row) : setEditing(row),
+    remove: row => removed.mutate(rowId(row)),
+    checkbox: row => batch.active ? batch.checkbox(rowId(row), rowLabel(row)) : null,
+  }) : <EmptyNotice title={t("state.emptyTitle")} />) : (<DataTable paginate={false}
             columns={tableColumns}
             rows={rows}
             rowKey={rowId}

@@ -31,6 +31,7 @@ const OverviewPage = lazy(() => import("@/pages/self/overview").then(module => (
 const RequestsPage = lazy(() => import("@/pages/self/requests").then(module => ({ default: module.RequestsPage })))
 const UsagePage = lazy(() => import("@/pages/self/usage").then(module => ({ default: module.UsagePage })))
 const ProvidersPage = lazy(() => import("@/pages/providers").then(module => ({ default: module.ProvidersPage })))
+const CredentialUsagePage = lazy(() => import("@/pages/credentials/usage-board").then(module => ({ default: module.CredentialUsagePage })))
 const RuleSetsPage = lazy(() => import("@/pages/rules").then(module => ({ default: module.RuleSetsPage })))
 const ClientsPage = lazy(() => import("@/pages/clients").then(module => ({ default: module.ClientsPage })))
 const UpdatePage = lazy(() => import("@/pages/update").then(module => ({ default: module.UpdatePage })))
@@ -57,6 +58,7 @@ const ROUTES: Record<string, ComponentType> = {
   "/requests": RequestsPage,
   "/account": AccountPage,
   "/model-catalog": ModelCatalogPage,
+  "/credential-usage": CredentialUsagePage,
   "/settings": SettingsPage,
   "/settings/transfer": SettingsPage,
   "/rule-sets": RuleSetsPage,

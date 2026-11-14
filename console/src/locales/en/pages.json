@@ -408,7 +408,6 @@
     "allModels": "All models",
     "advancedBindings": "Advanced: rule set bindings",
     "inactive": "This group of rules is disabled",
-    "title": "Rules · {{name}}",
     "preset": "Choose a preset",
     "apply": "Apply preset",
     "presetConfirm": "Replace every rule in this set with the selected preset?",
@@ -954,7 +953,6 @@
     "budget": "Cost budget",
     "local": "Local limits",
     "basic": "Basic settings",
-    "upstream": "Upstream allowance",
     "notRunning": "This credential is not currently available for execution. Live limit usage is unavailable.",
     "readOnly": "These are the effective limits. An instance administrator can change them.",
     "defaultRule": "Default limit",
@@ -1221,5 +1219,17 @@
     "progress": "Downloading fonts… {{progress}}%",
     "download": "Download interface fonts",
     "remove": "Delete fonts and use system fonts"
+  },
+  "credentialUsage": {
+    "allProviders": "All",
+    "search": "Search credentials",
+    "refresh": "Refresh",
+    "refreshAll": "Refresh all",
+    "details": "Details",
+    "blocked": "Cooling down",
+    "updatedAt": "Updated {{at}}",
+    "noCredentials": "No credentials yet",
+    "noMatch": "No credentials match",
+    "open": "View credential usage"
   }
 }

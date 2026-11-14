@@ -7,6 +7,7 @@
 //! broke", and saying so is the difference between a bug report and a shrug.
 
 import { useTranslation } from "react-i18next"
+import { Inbox } from "lucide-react"
 import type { ReactNode } from "react"
 import { ApiError } from "@/api/client"
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
@@ -57,11 +58,16 @@ export function ErrorNotice({ error }: { error: unknown }) {
   )
 }
 
+/**
+ * Nothing to show, said as a small picture rather than a stray line of text:
+ * a bare sentence floating under a table header read as a rendering fault.
+ */
 export function EmptyNotice({ title }: { title: string }) {
   return (
-    <Empty>
+    <Empty className="border border-border bg-card/50 py-10">
       <EmptyHeader>
-        <EmptyTitle>{title}</EmptyTitle>
+        <span aria-hidden="true" className="flex size-12 items-center justify-center rounded-2xl bg-muted text-muted-foreground"><Inbox className="size-6" strokeWidth={1.5} /></span>
+        <EmptyTitle className="text-sm font-normal text-muted-foreground">{title}</EmptyTitle>
       </EmptyHeader>
     </Empty>
   )

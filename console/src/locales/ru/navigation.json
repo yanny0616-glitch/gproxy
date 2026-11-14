@@ -17,6 +17,7 @@
     "audit": "Аудит",
     "providers": "Провайдеры",
     "credentials": "Учётные данные",
+    "credential-usage": "Квоты учётных данных",
     "provider-models": "Модели",
     "settings": "Общие настройки",
     "tokenizer": "Словари",

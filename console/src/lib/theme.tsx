@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState, type ReactNode } from "react"
 import { ThemeContext, type ThemeContextValue } from "@/lib/theme-context"
-import { resolveTheme, storedTheme, systemPrefersDark, THEME_STORAGE_KEY, type Theme } from "@/lib/theme-state"
+import { applyTheme, resolveTheme, storedTheme, systemPrefersDark, THEME_STORAGE_KEY, type Theme } from "@/lib/theme-state"
 
 export function ThemeProvider({ children }: { children: ReactNode }) {
   const [theme, setThemeState] = useState<Theme>(() => storedTheme(window.localStorage))
@@ -15,8 +15,8 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
 
   const resolvedTheme = resolveTheme(theme, systemDark)
   useEffect(() => {
-    document.documentElement.classList.toggle("dark", resolvedTheme === "dark")
-  }, [resolvedTheme])
+    applyTheme(theme, systemDark)
+  }, [theme, systemDark])
 
   const value = useMemo<ThemeContextValue>(() => ({
     theme,

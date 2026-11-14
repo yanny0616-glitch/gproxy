@@ -1,7 +1,7 @@
 import { useState } from "react"
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 import { useTranslation } from "react-i18next"
-import { ArrowLeft, Plus } from "lucide-react"
+import { ArrowLeft, ListChecks, Pencil, Plus, Trash2 } from "lucide-react"
 import { toast } from "sonner"
 import { ruleSets } from "@/api/routing-rules"
 import { invalidateConfiguration } from "@/api/invalidation"
@@ -19,7 +19,6 @@ import { cn } from "@/lib/utils"
 import { usePagination } from "@/lib/use-pagination"
 import { RulesEditor } from "./editor"
 
-const fields: FormField[] = [{ name: "name", kind: "text", required: true }, { name: "description", kind: "text", nullable: true }, { name: "enabled", kind: "switch" }]
 
 export function RuleSetsPage() {
   const { t } = useTranslation(), client = useQueryClient()
@@ -40,9 +39,10 @@ export function RuleSetsPage() {
     onSuccess: async row => { setEditing(null); setSelectedId(row.id); await invalidate(); toast.success(t("toast.saved")) },
   })
   const remove = useMutation({ mutationFn: (id: string) => ruleSets.remove(id), onSuccess: async () => { setSelectedId(null); await invalidate(); toast.success(t("toast.deleted")) } })
+  const fields: FormField[] = [{ name: "name", kind: "text", required: true }, { name: "description", label: t("form.description"), kind: "text", nullable: true }, { name: "enabled", kind: "switch" }]
   const batch = useConfigBatch({ family: ruleSets, context: JSON.stringify([search, currentPage, pageSize]), rows: visibleRows })
   return <>
-    <ResizableColumns storageKey="gproxy.layout.rules.v1" initialWidth={280} minWidth={224} maxWidth={480} contentMinWidth={360} label={t("nav.rule-sets")} className="min-h-[calc(100dvh-9rem)] overflow-hidden rounded-xl border bg-background">
+    <ResizableColumns storageKey="gproxy.layout.rules.v1" initialWidth={280} minWidth={224} maxWidth={480} contentMinWidth={360} label={t("nav.rule-sets")} className="gp-panel min-h-[calc(100dvh-9rem)] overflow-hidden rounded-3xl bg-card ring-1 ring-foreground/10">
       <section aria-label={t("nav.rule-sets")} className={cn("min-w-0 flex-col lg:flex lg:max-h-[calc(100dvh-9rem)]", selected ? "hidden" : "flex")}>
         <div className="flex flex-col gap-3 border-b p-3">
           <div className="flex items-center justify-between gap-2"><h1 className="text-lg font-medium">{t("nav.rule-sets")}</h1><div className="flex items-center gap-2">{batch.trigger}<Button size="icon-sm" aria-label={t("create.rule-sets")} onClick={() => { save.reset(); setEditing("new") }}><Plus /></Button></div></div>
@@ -53,7 +53,7 @@ export function RuleSetsPage() {
           <QueryState isPending={sets.isPending} error={sets.error}>
             {visibleRows.length ? <ul className="flex flex-col gap-2">{visibleRows.map(set => <li key={set.id} className="flex items-center gap-1">
               {batch.checkbox(set.id, set.name)}
-              <button type="button" aria-current={selected?.id === set.id ? "true" : undefined} onClick={() => setSelectedId(set.id)} className={cn("flex min-w-0 flex-1 flex-col gap-2 rounded-lg border p-3 text-left text-sm outline-none focus-visible:ring-2 focus-visible:ring-ring", selected?.id === set.id ? "border-primary bg-accent text-accent-foreground" : "hover:bg-muted")}>
+              <button type="button" aria-current={selected?.id === set.id ? "true" : undefined} onClick={() => setSelectedId(set.id)} className={cn("flex min-w-0 flex-1 flex-col gap-2 rounded-2xl border border-transparent p-3 text-left text-sm outline-none transition-colors focus-visible:ring-2 focus-visible:ring-ring", selected?.id === set.id ? "bg-sidebar-accent font-medium" : "hover:bg-muted")}>
                 <span className="break-words font-medium">{set.name}</span>
                 {set.description ? <span className="line-clamp-2 text-xs text-muted-foreground">{set.description}</span> : null}
                 <span className="flex flex-wrap gap-2"><Badge variant={set.enabled ? "secondary" : "outline"}>{t(set.enabled ? "fields.enabled" : "values.disabled")}</Badge><Badge variant="outline">{t("rules.providerCount", { count: set.providerCount ?? 0 })}</Badge></span>
@@ -66,9 +66,15 @@ export function RuleSetsPage() {
       <section className={cn("min-w-0 p-4", selected ? "block" : "hidden lg:block")}>
         <QueryState isPending={!!selectedId && detail.isPending} error={detail.error}>{selected ? <div className="flex flex-col gap-4">
           <Button variant="ghost" className="self-start lg:hidden" onClick={() => setSelectedId(null)}><ArrowLeft data-icon="inline-start" />{t("nav.rule-sets")}</Button>
-          <header className="flex flex-wrap items-start justify-between gap-3 border-b pb-4">
-            <div className="min-w-0"><h2 className="break-words text-lg font-medium">{t("rules.title", { name: selected.name })}</h2>{selected.description ? <p className="mt-1 text-sm text-muted-foreground">{selected.description}</p> : null}</div>
-            <div className="flex flex-wrap items-center gap-2"><Button variant="outline" size="sm" onClick={() => { save.reset(); setEditing(selected) }}>{t("actions.edit")}</Button><ConfirmButton disabled={remove.isPending} title={t("confirm.deleteTitle", { name: selected.name })} onConfirm={() => remove.mutate(selected.id)}>{t("actions.delete")}</ConfirmButton></div>
+          <header className="flex flex-wrap items-start justify-between gap-3">
+            <div className="flex min-w-0 items-center gap-3">
+              <span aria-hidden="true" className="flex size-11 shrink-0 items-center justify-center rounded-2xl bg-secondary text-secondary-foreground"><ListChecks className="size-5" /></span>
+              <div className="min-w-0">
+                <h2 className="flex flex-wrap items-center gap-2 break-words text-xl font-semibold tracking-tight">{selected.name}<Badge variant={selected.enabled ? "success" : "secondary"}>{t(selected.enabled ? "fields.enabled" : "management.disabled")}</Badge></h2>
+                <p className="mt-0.5 text-sm text-muted-foreground">{[t("rules.providerCount", { count: selected.providerCount ?? 0 }), selected.description].filter(Boolean).join(" · ")}</p>
+              </div>
+            </div>
+            <div className="flex items-center gap-1"><Button variant="outline" size="sm" onClick={() => { save.reset(); setEditing(selected) }}><Pencil data-icon="inline-start" />{t("actions.edit")}</Button><ConfirmButton iconOnly disabled={remove.isPending} title={t("confirm.deleteTitle", { name: selected.name })} onConfirm={() => remove.mutate(selected.id)}><Trash2 /></ConfirmButton></div>
           </header>
           {remove.error ? <ErrorNotice error={remove.error} /> : null}
           {(selected.providerCount ?? 0) > 1 ? <p className="text-sm text-muted-foreground">{t("rules.sharedWarning")}</p> : null}

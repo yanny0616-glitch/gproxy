@@ -8,6 +8,7 @@ import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectVa
 import { useTranslation } from "react-i18next"
 import { Button } from "@/components/ui/button"
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
+import { NARROW, useMediaQuery } from "@/lib/use-media"
 import { cn } from "@/lib/utils"
 
 export type Column<T> = {
@@ -95,7 +96,34 @@ export function DataTable<T>({ paginate = false, resetPageKey = "", storageKey =
 
 function TableContent<T>({ columns, rows, rowKey, empty, actions, onRowClick, renderCard }: TableProps<T>) {
   const { t } = useTranslation()
+  const narrow = useMediaQuery(NARROW)
   if (rows.length === 0) return <>{empty}</>
+  // A phone gets a list of cards rather than a table to scroll sideways: the
+  // first column is the card's title, the rest read as label and value, and
+  // the row's verbs sit along the bottom where a thumb reaches them. A caller
+  // with its own card (`renderCard`) keeps it.
+  if (narrow && !renderCard) return (
+    <ul className="grid gap-3" data-slot="row-cards">
+      {rows.map((row) => (
+        <li key={rowKey(row)} data-slot="row-card" className={cn("rounded-xl border border-border bg-card p-3 text-sm", onRowClick && "cursor-pointer")} onClick={onRowClick ? (event) => {
+          if (!(event.target as HTMLElement).closest("a, button, input, select, textarea, [role='switch']")) onRowClick(row)
+        } : undefined}>
+          {columns[0] ? <div className="min-w-0 text-base font-medium wrap-anywhere">{columns[0].cell(row)}</div> : null}
+          {columns.length > 1 ? (
+            <dl className="mt-2 grid grid-cols-[auto_minmax(0,1fr)] items-baseline gap-x-4 gap-y-1.5">
+              {columns.slice(1).map((column) => (
+                <div key={column.key} className="col-span-2 grid grid-cols-subgrid">
+                  <dt className="text-muted-foreground">{column.header ?? t(`fields.${column.key}`)}</dt>
+                  <dd className="min-w-0 justify-self-end text-right wrap-anywhere">{column.cell(row)}</dd>
+                </div>
+              ))}
+            </dl>
+          ) : null}
+          {actions ? <div className="mt-3 flex flex-wrap items-center justify-end gap-x-1 gap-y-2 border-t border-border pt-2">{actions(row)}</div> : null}
+        </li>
+      ))}
+    </ul>
+  )
   return (
     // `ui/table` already wraps the table in its own `overflow-x-auto`, and
     // that inner container is the one that scrolls. This wrapper only draws

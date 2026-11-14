@@ -6,6 +6,7 @@ import { ruleSets } from "@/api/routing-rules"
 import { optionSource } from "@/api/options"
 import { SearchableSelect } from "@/components/searchable-select"
 import { useId, useState } from "react"
+import { ChevronRight } from "lucide-react"
 import { useTranslation } from "react-i18next"
 import type { RewriteRuleDto, RewriteRuleWrite } from "@/generated/sdk"
 import { ErrorNotice } from "@/components/state"
@@ -75,8 +76,10 @@ export function RuleForm({ providerId, original, choices, remoteSets, defaultSet
   const jsonId = useId()
   const options = (values: readonly string[], prefix = "rules.options") => values.map(value => ({ value, label: prefix === "rules.protocols" ? t(`rules.protocols.${value}`) : prefix === "rules.types" ? t(`rules.types.${value}`) : t(`rules.options.${value}`) }))
   const select = (label: string, value: string, values: readonly string[], onChange: (v: string) => void, prefix?: string) => <RuleSelect label={label} value={value} options={options(values, prefix)} onChange={onChange} />
-  const input = (label: string, value: string, onChange: (value: string) => void, multiline = false, required = false) => <Field><FieldLabel>{label}</FieldLabel>{multiline ? <Textarea aria-label={label} value={value} required={required} onChange={e => onChange(e.target.value)} /> : <Input aria-label={label} value={value} required={required} onChange={e => onChange(e.target.value)} />}</Field>
+  const input = (label: string, value: string, onChange: (value: string) => void, multiline = false, required = false) => <Field data-field-span={multiline ? "full" : undefined}><FieldLabel>{label}</FieldLabel>{multiline ? <Textarea aria-label={label} value={value} required={required} onChange={e => onChange(e.target.value)} /> : <Input aria-label={label} value={value} required={required} onChange={e => onChange(e.target.value)} />}</Field>
   const semantic = kind === "system_text" || kind === "cache_breakpoint"
+  // Sits beside the kind's first select so the two short fields share a row.
+  const phaseSelect = !semantic && !(kind === "transform" && target === "query") ? select(t("fields.phase"), phase, ["request", "response", "both"], setPhase) : null
   const formWrite = (validate = true): RewriteRuleWrite => {
     const operationKeys: unknown = operations.trim() ? JSON.parse(operations) : null
     if (operationKeys !== null && (!Array.isArray(operationKeys) || operationKeys.some(v => !v || typeof v.operation !== "string" || typeof v.dialect !== "string"))) throw new Error(t("rules.invalidOperations"))
@@ -143,46 +146,60 @@ export function RuleForm({ providerId, original, choices, remoteSets, defaultSet
       setValidation(null)
     } catch (error) { setValidation(error instanceof Error ? error.message : String(error)) }
   }
+  const changeKind = (value: string) => {
+    if (!value || value === kind) return
+    const next = value as RuleKind
+    setKind(next); setConfig({}); setTarget("body"); setPhase("request"); setEventFilter(""); setAction(next === "header" ? "header_set" : "set"); setValidation(null)
+    const nextDialect = next === "cache_breakpoint" && dialect === "gemini" ? "claude" : dialect
+    setDialect(nextDialect)
+    if ((!semantic && !operations.trim()) || operations === semanticOperations(dialect)) setOperations(next === "system_text" || next === "cache_breakpoint" ? semanticOperations(nextDialect) : "")
+  }
   return <Dialog open onOpenChange={open => { if (!open && !pending) onClose() }}><DialogContent className="sm:max-w-2xl" closeLabel={t("actions.close")} aria-describedby={undefined}>
-    <DialogHeader><DialogTitle>{t(original ? "edit.rules" : "create.rules")}</DialogTitle></DialogHeader>
+    <DialogHeader><div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
+      <DialogTitle>{t(original ? "edit.rules" : "create.rules")}</DialogTitle>
+      <ToggleGroup type="single" variant="outline" size="sm" value={mode} onValueChange={changeMode} aria-label={t("rules.editorMode")} disabled={pending}>
+        <ToggleGroupItem value="form">{t("rules.formMode")}</ToggleGroupItem><ToggleGroupItem value="json">{t("rules.jsonMode")}</ToggleGroupItem>
+      </ToggleGroup>
+    </div></DialogHeader>
     <form className="flex min-h-0 flex-col" onSubmit={e => { e.preventDefault(); submit() }}>
       <DialogBody><fieldset disabled={pending} className="min-w-0"><FieldGroup>
-        <RuleSetSelect value={setId} choices={choices} remote={remoteSets} onChange={setSetId} disabled={!!original} />
-        <ToggleGroup type="single" variant="outline" value={mode} onValueChange={changeMode} aria-label={t("rules.editorMode")} disabled={pending}>
-          <ToggleGroupItem value="form">{t("rules.formMode")}</ToggleGroupItem><ToggleGroupItem value="json">{t("rules.jsonMode")}</ToggleGroupItem>
-        </ToggleGroup>
-        {mode === "json" ? <Field className="sm:col-span-2">
+        <div data-field-span="full"><RuleSetSelect value={setId} choices={choices} remote={remoteSets} onChange={setSetId} disabled={!!original} /></div>
+        {mode === "json" ? <Field data-field-span="full">
           <FieldLabel htmlFor={jsonId}>{t("rules.ruleJson")}</FieldLabel>
           <Textarea id={jsonId} value={jsonText} onChange={event => { setJsonText(event.target.value); setValidation(null) }} rows={18} className="font-mono" spellCheck={false} autoComplete="off" aria-invalid={!!validation} />
           <Button type="button" variant="outline" size="sm" className="self-start" onClick={formatJson}>{t("rules.formatJson")}</Button>
         </Field> : <>
-          <RuleSelect label={t("rules.ruleType")} value={kind} options={options(kinds, "rules.types")} onChange={value => { const next = value as RuleKind; setKind(next); setConfig({}); setTarget("body"); setPhase("request"); setEventFilter(""); setAction(next === "header" ? "header_set" : "set"); setValidation(null); const nextDialect = next === "cache_breakpoint" && dialect === "gemini" ? "claude" : dialect; setDialect(nextDialect); if ((!semantic && !operations.trim()) || operations === semanticOperations(dialect)) setOperations(next === "system_text" || next === "cache_breakpoint" ? semanticOperations(nextDialect) : "") }} />
-        <FieldDescription>{t(`rules.templateHelp.${kind}`)}</FieldDescription>
+        <Field data-field-span="full">
+          <FieldLabel>{t("rules.ruleType")}</FieldLabel>
+          <ToggleGroup type="single" variant="outline" className="max-w-full flex-wrap" value={kind} onValueChange={changeKind} aria-label={t("rules.ruleType")}>
+            {kinds.map(value => <ToggleGroupItem key={value} value={value}>{t(`rules.types.${value}`)}</ToggleGroupItem>)}
+          </ToggleGroup>
+          <FieldDescription>{t(`rules.templateHelp.${kind}`)}</FieldDescription>
+        </Field>
         {semantic ? select(t("fields.dialect"), dialect, kind === "system_text" ? ["openai", "openai_chat", "claude", "gemini", "openai_responses_websocket"] : ["openai", "openai_chat", "claude", "openai_responses_websocket"], value => { if (operations === semanticOperations(dialect)) setOperations(semanticOperations(value)); setDialect(value); setTtl("default"); if (value !== "claude" && cacheTarget === "tools") setCacheTarget("message") }, "rules.protocols") : null}
         {kind === "system_text" ? <>{select(t("rules.position"), position, ["prepend", "append"], setPosition)}{input(t("rules.text"), text, setText, true, true)}</> : null}
         {kind === "cache_breakpoint" ? <>
           {select(t("rules.cacheTarget"), cacheTarget, dialect === "claude" ? ["global", "system", "message", "tools"] : ["global", "system", "message"], value => { setCacheTarget(value); if (value === "global" && dialect !== "claude" && ttl === "12h") setTtl("default") })}
-          {cacheTarget !== "global" ? <>{input(t("rules.cacheIndex"), cacheIndex, setCacheIndex)}<FieldDescription>{t("rules.cacheIndexHelp")}</FieldDescription></> : null}
+          {cacheTarget !== "global" ? <Field><FieldLabel>{t("rules.cacheIndex")}</FieldLabel><Input aria-label={t("rules.cacheIndex")} value={cacheIndex} onChange={e => setCacheIndex(e.target.value)} /><FieldDescription>{t("rules.cacheIndexHelp")}</FieldDescription></Field> : null}
           {select(t("rules.ttl"), ttl, dialect === "claude" ? ["default", "5m", "1h"] : cacheTarget === "global" ? ["default", "30m"] : ["default", "30m", "12h"], setTtl)}
         </> : null}
-        {kind === "rewrite" ? <>{select(t("fields.action"), action, ["set", "delete", "merge"], setAction)}{input(t("fields.paths"), paths, setPaths, true, true)}{action !== "delete" ? input(t("rules.jsonValue"), replacement, setReplacement, true, true) : null}</> : null}
-        {kind === "header" ? <>{select(t("fields.action"), action, ["header_set", "header_merge"], setAction)}{input(t("fields.targetName"), targetName, setTargetName, false, true)}{input(t("fields.replacement"), replacement, setReplacement)}</> : null}
+        {kind === "rewrite" ? <>{select(t("fields.action"), action, ["set", "delete", "merge"], setAction)}{phaseSelect}{input(t("fields.paths"), paths, setPaths, true, true)}{action !== "delete" ? input(t("rules.jsonValue"), replacement, setReplacement, true, true) : null}</> : null}
+        {kind === "header" ? <>{select(t("fields.action"), action, ["header_set", "header_merge"], setAction)}{phaseSelect}{input(t("fields.targetName"), targetName, setTargetName, false, true)}{input(t("fields.replacement"), replacement, setReplacement)}</> : null}
         {kind === "transform" ? <>
-          {select(t("fields.target"), target, ["body", "header", "query"], setTarget)}
+          {select(t("fields.target"), target, ["body", "header", "query"], setTarget)}{phaseSelect}
           {target === "body" ? input(t("fields.paths"), paths, setPaths, true) : input(t("fields.targetName"), targetName, setTargetName, false, true)}
           {input(t("fields.pattern"), pattern, setPattern, false, true)}{input(t("fields.replacement"), replacement, setReplacement, true)}
         </> : null}
-        {!semantic && !(kind === "transform" && target === "query") ? select(t("fields.phase"), phase, ["request", "response", "both"], setPhase) : null}
-        <details data-field-span="full"><summary className="cursor-pointer text-sm">{t("rules.filters")}</summary><FieldGroup className="mt-3">
+        <details data-field-span="full" className="group rounded-2xl bg-muted/50 ring-1 ring-foreground/5"><summary className="flex cursor-pointer list-none items-center gap-2 rounded-2xl px-4 py-3 text-sm font-medium [&::-webkit-details-marker]:hidden"><ChevronRight aria-hidden="true" className="size-4 text-muted-foreground transition-transform group-open:rotate-90" />{t("rules.filters")}</summary><FieldGroup className="px-4 pb-4">
           <FilterFields providerId={providerId} ruleSetId={setId} model={modelFilter} onModel={setModelFilter} operations={operations} onOperations={setOperations} headers={headerFilter} onHeaders={setHeaderFilter} />
           <ConditionFields kind="header" value={headerPredicate} onChange={setHeaderPredicate} />
           {kind !== "header" && (semantic || kind === "rewrite" || target === "body") ? <BodyConditionFields value={bodyPredicate} onChange={setBodyPredicate} /> : null}
           {!semantic && kind !== "header" && target === "body" ? input(t("fields.filterEventPattern"), eventFilter, setEventFilter) : null}
         </FieldGroup></details>
-        <Field orientation="horizontal"><FieldLabel htmlFor="rule-enabled">{t("fields.enabled")}</FieldLabel><Switch id="rule-enabled" checked={enabled} onCheckedChange={setEnabled} /></Field>
+        <Field orientation="horizontal" data-field-span="full"><FieldLabel htmlFor="rule-enabled">{t("fields.enabled")}</FieldLabel><Switch id="rule-enabled" checked={enabled} onCheckedChange={setEnabled} /></Field>
         </>}
       </FieldGroup></fieldset>{validation || error ? <ErrorNotice error={validation ?? error} /> : null}</DialogBody>
-      <DialogFooter><Button type="submit" disabled={pending || !setId}>{t("actions.save")}</Button></DialogFooter>
+      <DialogFooter><Button type="button" variant="outline" disabled={pending} onClick={onClose}>{t("actions.cancel")}</Button><Button type="submit" disabled={pending || !setId}>{t("actions.save")}</Button></DialogFooter>
     </form>
   </DialogContent></Dialog>
 }

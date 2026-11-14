@@ -38,7 +38,7 @@ function DialogOverlay({
     <DialogPrimitive.Overlay
       data-slot="dialog-overlay"
       className={cn(
-        "fixed inset-0 isolate z-50 bg-black/10 duration-100 supports-backdrop-filter:backdrop-blur-xs data-open:animate-in data-open:fade-in-0 data-closed:animate-out data-closed:fade-out-0",
+        "fixed inset-0 isolate z-50 bg-black/30 duration-200 supports-backdrop-filter:backdrop-blur-xs data-open:animate-in data-open:fade-in-0 data-closed:animate-out data-closed:fade-out-0",
         className
       )}
       {...props}
@@ -66,17 +66,19 @@ function DialogContent({
         {...focus}
         data-slot="dialog-content"
         className={cn(
-          "fixed top-4 bottom-4 left-1/2 z-50 flex max-h-[calc(100dvh-2rem)] w-full max-w-[calc(100%-2rem)] -translate-x-1/2 flex-col overflow-hidden rounded-xl bg-popover text-sm text-popover-foreground ring-1 ring-foreground/10 duration-100 outline-none sm:top-1/2 sm:bottom-auto sm:max-w-sm sm:-translate-y-1/2 data-open:animate-in data-open:fade-in-0 data-open:zoom-in-95 data-closed:animate-out data-closed:fade-out-0 data-closed:zoom-out-95",
+          "fixed inset-x-0 bottom-0 z-50 flex max-h-[calc(100dvh-2.5rem)] w-full flex-col overflow-hidden rounded-t-3xl bg-popover pb-[env(safe-area-inset-bottom)] text-sm text-popover-foreground ring-1 ring-foreground/10 duration-200 outline-none sm:inset-x-auto sm:top-1/2 sm:bottom-auto sm:left-1/2 sm:max-h-[calc(100dvh-2rem)] sm:max-w-md sm:-translate-x-1/2 sm:-translate-y-1/2 sm:rounded-3xl sm:pb-0 data-open:animate-in data-open:fade-in-0 max-sm:data-open:slide-in-from-bottom-10 sm:data-open:zoom-in-95 data-closed:animate-out data-closed:fade-out-0 max-sm:data-closed:slide-out-to-bottom-10 sm:data-closed:zoom-out-95",
           className
         )}
         {...props}
       >
+        {/* The grab bar that says "this is a sheet"; decoration only, it does not drag. */}
+        <span aria-hidden="true" className="mx-auto mt-2 -mb-1 h-1 w-10 shrink-0 rounded-full bg-foreground/15 sm:hidden" />
         {children}
         {showCloseButton && (
           <DialogPrimitive.Close data-slot="dialog-close" asChild>
             <Button
               variant="ghost"
-              className="absolute top-2 right-2"
+              className="absolute top-3.5 right-3.5 rounded-full"
               size="icon-sm"
               aria-label={closeLabel}
             >
@@ -94,7 +96,7 @@ function DialogHeader({ className, ...props }: React.ComponentProps<"div">) {
   return (
     <div
       data-slot="dialog-header"
-      className={cn("max-h-[40dvh] shrink-0 overflow-y-auto wrap-anywhere border-b p-4 pr-12 flex flex-col gap-2", className)}
+      className={cn("max-h-[40dvh] shrink-0 overflow-y-auto wrap-anywhere border-b p-5 pr-14 flex flex-col gap-2", className)}
       {...props}
     />
   )
@@ -114,7 +116,7 @@ function DialogFooter({
     <div
       data-slot="dialog-footer"
       className={cn(
-        "shrink-0 flex flex-col-reverse gap-2 border-t bg-muted/50 p-4 sm:flex-row sm:justify-end",
+        "shrink-0 flex gap-2 border-t px-5 py-4 *:flex-1 sm:justify-end sm:*:flex-none",
         className
       )}
       {...props}
@@ -133,7 +135,7 @@ function DialogBody({ className, ...props }: React.ComponentProps<"div">) {
   return (
     <div
       data-slot="dialog-body"
-      className={cn("min-h-0 flex-1 overflow-x-hidden overflow-y-auto p-4", className)}
+      className={cn("min-h-0 flex-1 overflow-x-hidden overflow-y-auto p-5", className)}
       {...props}
     />
   )
@@ -147,7 +149,7 @@ function DialogTitle({
     <DialogPrimitive.Title
       data-slot="dialog-title"
       className={cn(
-        "text-base leading-none font-medium",
+        "text-lg leading-snug font-semibold tracking-tight",
         className
       )}
       {...props}
