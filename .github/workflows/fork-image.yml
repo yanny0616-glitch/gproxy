@@ -1,0 +1,198 @@
+name: Fork image
+
+# Builds this fork's console into the Linux server binary and publishes the
+# result as a container image under the fork owner's GHCR namespace.
+#
+# Upstream's Release workflow cannot do this here: it builds every platform
+# and reads signing secrets only upstream holds. This one builds Linux only
+# (amd64 and arm64, each on its native runner) and needs nothing but the
+# repository's own token.
+#
+# The image has the same layout as upstream's (`deploy/container/Dockerfile.release`:
+# data in /app/data, uid 65532, port 8787), so a deployment switches to it by
+# changing the image name alone.
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [redesign-soft]
+    paths:
+      - console/**
+      - crates/**
+      - vendor/**
+      - Cargo.toml
+      - Cargo.lock
+      - deploy/container/Dockerfile.release
+      - .github/workflows/fork-image.yml
+
+concurrency:
+  group: fork-image-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  # dtolnay/rust-toolchain retries only checksum errors; rustup retries network ones.
+  RUSTUP_MAX_RETRIES: 10
+
+jobs:
+  console:
+    name: Console bundle
+    runs-on: ubuntu-24.04
+    defaults:
+      run:
+        working-directory: console
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with:
+          package_json_file: console/package.json
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: '24.21.0'
+          cache: pnpm
+          cache-dependency-path: console/pnpm-lock.yaml
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm build
+        env:
+          GPROXY_BUILD_HASH: ${{ github.sha }}
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: console-dist
+          path: console/dist
+          include-hidden-files: true
+          retention-days: 1
+
+  linux:
+    name: Linux ${{ matrix.arch }}
+    needs: console
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 120
+    permissions:
+      contents: read
+      packages: write
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: amd64
+            runner: ubuntu-24.04
+            target: x86_64-unknown-linux-gnu
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+            target: aarch64-unknown-linux-gnu
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: console-dist
+          path: console/dist
+      - name: Embed the console
+        run: cp -R console/dist/. crates/gproxy-host-axum/assets/web/
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version: "1.27.1"
+          cache: false
+      - uses: dtolnay/rust-toolchain@89b12181fb390509a0842a86cc55eeb8eb928c1d # 1.99.0
+        with:
+          toolchain: 1.99.0
+          targets: ${{ matrix.target }}
+      - uses: ./.github/actions/ghcr-rust-cache
+        with:
+          key: fork-image-${{ matrix.target }}
+          restore-key: fork-image-${{ matrix.target }}
+          token: ${{ secrets.GITHUB_TOKEN }}
+          # The action saves only from main and dev by default; this workflow
+          # runs from the fork's own branch.
+          save: 'true'
+      - name: Build
+        env:
+          GPROXY_BUILD_HASH: ${{ github.sha }}
+          # GPROXY_UPDATE_PUBKEY is deliberately unset. Without it the binary
+          # has no update signing key and refuses to self-update, which is
+          # what a fork wants: an in-place update would fetch upstream's
+          # binary and replace this console with upstream's. The fork updates
+          # by rebuilding this image.
+        run: cargo build --locked --release --bin gproxy --target "${{ matrix.target }}"
+      - name: Check the binary serves the embedded console
+        env:
+          # A throwaway instance on the runner, gone when the job ends.
+          GPROXY_ADMIN_PASSWORD: Smoke-check-Pw123!
+        run: |
+          binary="target/${{ matrix.target }}/release/gproxy"
+          "$binary" --version
+          data="$RUNNER_TEMP/smoke-data"
+          mkdir -p "$data"
+          GPROXY_MASTER_KEY="$(head -c 32 /dev/urandom | base64)" \
+            "$binary" serve --data-dir "$data" --host 127.0.0.1 --port 18787 \
+            > "$RUNNER_TEMP/smoke.log" 2>&1 &
+          server=$!
+          ok=false
+          for _ in $(seq 1 30); do
+            if curl -fsSL -o "$RUNNER_TEMP/console.html" http://127.0.0.1:18787/console/; then ok=true; break; fi
+            sleep 1
+          done
+          kill "$server" 2>/dev/null || true
+          if [ "$ok" != true ]; then
+            echo "the binary did not serve /console/ within 30s" >&2
+            tail -n 40 "$RUNNER_TEMP/smoke.log" >&2 || true
+            exit 1
+          fi
+          grep -qi '<!doctype html' "$RUNNER_TEMP/console.html"
+      - name: Stage the image context and the downloadable binary
+        run: |
+          mkdir -p dist/data
+          cp "target/${{ matrix.target }}/release/gproxy" dist/gproxy
+          chmod +x dist/gproxy
+          tar -C dist -czf "gproxy-linux-${{ matrix.arch }}.tar.gz" gproxy
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: gproxy-linux-${{ matrix.arch }}
+          path: gproxy-linux-${{ matrix.arch }}.tar.gz
+          retention-days: 30
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.repository_owner }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - uses: docker/metadata-action@dc802804100637a589fabce1cb79ff13a1411302 # v6.2.0
+        id: metadata
+        with:
+          images: ghcr.io/${{ github.repository_owner }}/gproxy
+          tags: type=raw,value=${{ github.sha }}-${{ matrix.arch }}
+      - uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          file: deploy/container/Dockerfile.release
+          platforms: linux/${{ matrix.arch }}
+          # Plain single-platform images, so the manifest job below can join
+          # the two under one tag.
+          provenance: false
+          push: true
+          tags: ${{ steps.metadata.outputs.tags }}
+          labels: ${{ steps.metadata.outputs.labels }}
+
+  manifest:
+    name: Multi-arch image
+    needs: linux
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.repository_owner }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Publish latest and the commit tag for both architectures
+        run: |
+          image="ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/gproxy"
+          docker buildx imagetools create \
+            -t "$image:latest" \
+            -t "$image:sha-${GITHUB_SHA::7}" \
+            "$image:$GITHUB_SHA-amd64" "$image:$GITHUB_SHA-arm64"
+          echo "Published $image:latest and $image:sha-${GITHUB_SHA::7}" >> "$GITHUB_STEP_SUMMARY"
