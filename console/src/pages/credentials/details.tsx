@@ -54,28 +54,40 @@ export function CredentialDetails({ credential, provider, initialTab = "basic", 
   // The revealed secret seeds the form's own secret field rather than a
   // second box: seeded as the original, it only lands in the patch if edited.
   const original = secret === null ? current : { ...current, secret }
-  return <ManagementDialog className="sm:max-w-3xl" title={`${current.label ?? id} · ${provider.displayName ?? provider.name}`} titleAside={<Badge variant={current.status === "dead" ? "destructive" : "success"}>{t(`values.${current.status}`)}</Badge>} onClose={onClose} busy={busy}>
+  const tone = current.status === "dead" ? "destructive" : "success"
+  return <ManagementDialog className="sm:max-w-3xl" title={current.label ?? id} titleAside={<Badge variant="secondary">{provider.displayName ?? provider.name}</Badge>} onClose={onClose} busy={busy}>
     {action.error ? <ErrorNotice error={action.error} /> : null}
     <QueryState isPending={row.isPending} error={row.error}>
       <Tabs value={tab} onValueChange={value => setTab(value as typeof tab)}><TabsList variant="line" className="max-w-full"><TabsTrigger value="basic" disabled={busy}>{t("limits.basic")}</TabsTrigger><TabsTrigger value="limits" disabled={busy}>{t("limits.local")}</TabsTrigger></TabsList>
-        <TabsContent value="basic" forceMount hidden={tab !== "basic"}>
-          <dl className="mb-4 grid gap-3 sm:grid-cols-2">
-            <div><dt className="text-sm text-muted-foreground">{t("management.accessTokenExpiry")}</dt><dd><CredentialExpiry value={current.expiresAtMs} pendingRefresh={provider.capabilities.refresh} /></dd></div>
-            <div><dt className="text-sm text-muted-foreground">{t("management.refreshTokenExpiry")}</dt><dd><CredentialExpiry value={current.refreshExpiresAtMs} /></dd></div>
-          </dl>
+        <TabsContent value="basic" forceMount hidden={tab !== "basic"} className="flex flex-col gap-5 pt-4 data-[state=inactive]:hidden">
+          {/* What this credential is right now, before anything editable: its
+              health, and when its tokens run out. The two status verbs live
+              with the status they change. */}
+          <section aria-label={t("fields.status")} className="flex flex-wrap items-center gap-x-8 gap-y-3 rounded-2xl bg-muted/60 px-4 py-3">
+            <div className="flex flex-col gap-1">
+              <span className="text-xs text-muted-foreground">{t("fields.status")}</span>
+              <Badge variant={tone} className="self-start">{t(`values.${current.status}`)}</Badge>
+            </div>
+            <div className="flex flex-col gap-1">
+              <span className="text-xs text-muted-foreground">{t("management.accessTokenExpiry")}</span>
+              <span className="text-sm font-medium"><CredentialExpiry value={current.expiresAtMs} pendingRefresh={provider.capabilities.refresh} /></span>
+            </div>
+            <div className="flex flex-col gap-1">
+              <span className="text-xs text-muted-foreground">{t("management.refreshTokenExpiry")}</span>
+              <span className="text-sm font-medium"><CredentialExpiry value={current.refreshExpiresAtMs} /></span>
+            </div>
+            <div className="ml-auto flex flex-wrap gap-1.5">
+              <Button variant="outline" size="sm" disabled={busy} onClick={() => { setStatus(current.status); setReason(""); setEditingStatus(true); action.reset() }}>{t("limits.changeStatus")}</Button>
+              <ConfirmButton variant="outline" disabled={busy} title={t("management.healthResetConfirm")} confirmLabel={t("management.healthReset")} onConfirm={() => action.mutate("health")}>{t("management.healthReset")}</ConfirmButton>
+            </div>
+          </section>
+          {editingStatus ? <div className="flex flex-col gap-3"><FieldGroup><Field><FieldLabel htmlFor="credential-status">{t("fields.status")}</FieldLabel><Select value={status} onValueChange={setStatus} disabled={busy}><SelectTrigger id="credential-status"><SelectValue /></SelectTrigger><SelectContent><SelectGroup>{["active", "dead"].map(value => <SelectItem key={value} value={value}>{t(`values.${value}`)}</SelectItem>)}</SelectGroup></SelectContent></Select></Field><Field><FieldLabel htmlFor="status-reason">{t("management.statusReason")}</FieldLabel><Input id="status-reason" value={reason} disabled={busy} onChange={event => setReason(event.target.value)} /></Field><Button disabled={busy} onClick={() => action.mutate("status")}>{t("actions.save")}</Button></FieldGroup><Button className="self-start" variant="ghost" size="sm" disabled={busy} onClick={() => setEditingStatus(false)}>{t("actions.cancel")}</Button></div> : null}
           <CredentialForm secretActions={<div className="flex flex-col gap-3">
           <div className="flex flex-wrap gap-2"><Button variant="outline" size="sm" disabled={busy || !current.hasSecret} onClick={() => secret === null ? void reveal() : setSecret(null)}>{t(secret === null ? "management.reveal" : "keys.hide")}</Button>
             {provider.capabilities.refresh ? <Button variant="outline" size="sm" disabled={busy || !provider.enabled} onClick={() => { setSecret(null); action.mutate("refresh") }}>{t("management.refresh")}</Button> : null}
           </div>
           {revealError ? <ErrorNotice error={revealError} /> : null}
         </div>} key={JSON.stringify(original)} inline open original={original} providerId={provider.id} channel={provider.channel} credentialKinds={provider.credentialKinds} paidUsage={provider.capabilities.paidUsage} quotaCap={provider.capabilities.quotaQuery || provider.capabilities.paidUsage} onOpenChange={() => {}} onSubmit={body => save.mutate(body)} pending={busy} error={save.error} />
-          <section className="mt-4 flex flex-col gap-3 border-t pt-4" aria-label={t("fields.status")}>
-            <div className="flex flex-wrap items-center gap-2"><span>{t("fields.status")}</span><Badge variant={current.status === "dead" ? "destructive" : "success"}>{t(`values.${current.status}`)}</Badge>
-              <Button variant="outline" size="sm" disabled={busy} onClick={() => { setStatus(current.status); setReason(""); setEditingStatus(true); action.reset() }}>{t("limits.changeStatus")}</Button>
-              <ConfirmButton variant="outline" disabled={busy} title={t("management.healthResetConfirm")} confirmLabel={t("management.healthReset")} onConfirm={() => action.mutate("health")}>{t("management.healthReset")}</ConfirmButton>
-            </div>
-            {editingStatus ? <div className="flex flex-col gap-3"><FieldGroup><Field><FieldLabel htmlFor="credential-status">{t("fields.status")}</FieldLabel><Select value={status} onValueChange={setStatus} disabled={busy}><SelectTrigger id="credential-status"><SelectValue /></SelectTrigger><SelectContent><SelectGroup>{["active", "dead"].map(value => <SelectItem key={value} value={value}>{t(`values.${value}`)}</SelectItem>)}</SelectGroup></SelectContent></Select></Field><Field><FieldLabel htmlFor="status-reason">{t("management.statusReason")}</FieldLabel><Input id="status-reason" value={reason} disabled={busy} onChange={event => setReason(event.target.value)} /></Field><Button disabled={busy} onClick={() => action.mutate("status")}>{t("actions.save")}</Button></FieldGroup><Button className="self-start" variant="ghost" size="sm" disabled={busy} onClick={() => setEditingStatus(false)}>{t("actions.cancel")}</Button></div> : null}
-          </section>
         </TabsContent>
         <TabsContent value="limits">{tab === "limits" ? <QuotasPanel ownerKind="credential" ownerId={id} providerId={provider.id} runtimeAvailable={current.enabled && provider.enabled && current.status === "active"} /> : null}</TabsContent>
       </Tabs>

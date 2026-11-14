@@ -161,7 +161,8 @@
     "websocket": "WebSocket",
     "replace": "Заменить текст",
     "set": "Задать поле",
-    "disabled": "Отключено"
+    "disabled": "Отключено",
+    "settled": "Рассчитано"
   },
   "fields": {
     "permissionEffect": "Политика доступа",

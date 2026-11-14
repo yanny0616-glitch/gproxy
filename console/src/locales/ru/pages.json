@@ -1107,7 +1107,20 @@
     "deleted_one": "Удалена {{count}} запись",
     "deleted_few": "Удалены {{count}} записи",
     "deleted_many": "Удалено {{count}} записей",
-    "deleted_other": "Удалено {{count}} записи"
+    "deleted_other": "Удалено {{count}} записи",
+    "viewMode": "Вид",
+    "json": "JSON",
+    "ttftMs": "Время до первого токена",
+    "firstResponseMs": "Время до первого байта",
+    "endedAtMs": "Завершено",
+    "completeness": "Полнота",
+    "serviceTier": "Уровень сервиса",
+    "exchanges": "Вызовы провайдера",
+    "tokens": "Токены",
+    "sides": {
+      "downstream": "Входящий запрос",
+      "upstream": "Запрос к провайдеру"
+    }
   },
   "modelRoutes": {
     "modelsFallback": "Не удалось обновить модели провайдера. Показаны сохранённые модели; можно ввести любой ID модели.",

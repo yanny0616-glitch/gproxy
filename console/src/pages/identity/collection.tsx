@@ -20,7 +20,7 @@ import { usePagination } from "@/lib/use-pagination"
 import { useState, type ReactNode } from "react"
 import { useMutation, useQueries, useQuery, useQueryClient } from "@tanstack/react-query"
 import { useTranslation } from "react-i18next"
-import { Pencil, Plus, Trash2 } from "lucide-react"
+import { PanelRightOpen, Pencil, Plus, Search, Trash2 } from "lucide-react"
 import { toast } from "sonner"
 import { directory } from "@/api/models"
 import { users, type Family, type ListFilter } from "@/api/admin"
@@ -32,7 +32,7 @@ import { EmptyNotice, QueryState } from "@/components/state"
 import { Button } from "@/components/ui/button"
 import { useConfigBatch } from "@/components/config-batch"
 import type { BatchItem } from "@/generated/sdk"
-import { Input } from "@/components/ui/input"
+import { InputGroup, InputGroupAddon, InputGroupInput } from "@/components/ui/input-group"
 
 
 /** One request per user group; the host clamps a page to this anyway. */
@@ -62,6 +62,8 @@ export type CollectionProps<D, W, P> = {
   rowActions?: (row: D) => ReactNode
   onOpen?: (row: D) => void
   onEdit?: (row: D) => void
+  /** Extra page-level actions, drawn beside the batch and create buttons. */
+  toolbar?: ReactNode
   /** Draws the rows itself instead of as a table — a family whose rows are
    *  better read as cards. Paging, search, batch and the forms stay here. */
   renderList?: (rows: D[], row: { edit: (row: D) => void; remove: (row: D) => void; checkbox: (row: D) => ReactNode }) => ReactNode
@@ -79,7 +81,7 @@ export type CollectionProps<D, W, P> = {
 
 export function CollectionPage<D, W, P>({
   id, family, columns, fields, rowId, rowLabel, searchable, groupByOwner, filter, embedded = false,
-  rowActions, onOpen, onEdit, renderList, deletable = true, batchRemoval, rowDeletable = deletable, creatable = true, onCreated, create, renderForm, createLabel, paginate = true, batchEnabled = fields.some(field => field.name === "enabled"),
+  rowActions, onOpen, onEdit, toolbar, renderList, deletable = true, batchRemoval, rowDeletable = deletable, creatable = true, onCreated, create, renderForm, createLabel, paginate = true, batchEnabled = fields.some(field => field.name === "enabled"),
 }: CollectionProps<D, W, P>) {
   const { t } = useTranslation()
   const client = useQueryClient()
@@ -142,18 +144,20 @@ export function CollectionPage<D, W, P>({
   const tableColumns = batch.active ? [{ key: "selection", header: t("management.select"), cell: (row: D) => batch.checkbox(rowId(row), rowLabel(row)) }, ...columns] : columns
 
   const add = (
-    <Button size="sm" disabled={!creatable} onClick={() => setCreating(true)}>
+    <Button disabled={!creatable} onClick={() => setCreating(true)}>
       <Plus data-icon="inline-start" /> {createLabel ?? t("actions.new")}
     </Button>
   )
   const searchInput = searchable || groupByOwner ? (
-    <Input
-      className="max-w-xs"
-      aria-label={t("actions.search")}
-      placeholder={t("actions.search")}
-      value={search}
-      onChange={(event) => { setSearch(event.target.value); setPage(1) }}
-    />
+    <InputGroup className="w-full sm:w-72">
+      <InputGroupAddon><Search aria-hidden="true" /></InputGroupAddon>
+      <InputGroupInput
+        aria-label={t("actions.search")}
+        placeholder={t("actions.search")}
+        value={search}
+        onChange={(event) => { setSearch(event.target.value); setPage(1) }}
+      />
+    </InputGroup>
   ) : null
 
   const renderRows = (rows: D[]) => renderList ? (rows.length ? renderList(rows, {
@@ -168,15 +172,16 @@ export function CollectionPage<D, W, P>({
             empty={<EmptyNotice title={t("state.emptyTitle")} />}
             actions={(row) => (
               <>
-                {onOpen ? <Button variant="ghost" size="sm" onClick={() => onOpen(row)}>{t("actions.details")}<span className="sr-only">: {rowLabel(row)}</span></Button> : null}
+                {onOpen && !onEdit ? <Button variant="ghost" size="icon-sm" title={t("actions.details")} aria-label={`${t("actions.details")}: ${rowLabel(row)}`} onClick={() => onOpen(row)}><PanelRightOpen /></Button> : null}
                 {rowActions?.(row)}
-                <Button variant="ghost" size="sm" onClick={() => onEdit ? onEdit(row) : setEditing(row)}><Pencil data-icon="inline-start" />{t("actions.edit")}</Button>
+                <Button variant="ghost" size="icon-sm" title={t("actions.edit")} aria-label={`${t("actions.edit")}: ${rowLabel(row)}`} onClick={() => onEdit ? onEdit(row) : setEditing(row)}><Pencil /></Button>
                 {rowDeletable ? (
                   <ConfirmButton
+                    iconOnly
                     title={t("confirm.deleteTitle", { name: rowLabel(row) })}
                     onConfirm={() => removed.mutate(rowId(row))}
                   >
-                    <Trash2 data-icon="inline-start" />{t("actions.delete")}
+                    <Trash2 />
                   </ConfirmButton>
                 ) : null}
               </>
@@ -186,9 +191,9 @@ export function CollectionPage<D, W, P>({
   return (
     <Page>
       {embedded ? (
-        <div className="flex flex-wrap items-center justify-between gap-3">{searchInput}<div className="ml-auto flex items-center gap-2">{batch.trigger}{add}</div></div>
+        <div className="flex flex-wrap items-center justify-between gap-3">{searchInput}<div className="ml-auto flex flex-wrap items-center justify-end gap-2">{toolbar}{batch.trigger}{add}</div></div>
       ) : (
-        <><PageHeader title={t(`nav.${id}`)} actions={<>{batch.trigger}{add}</>} />{searchInput}</>
+        <><PageHeader title={t(`nav.${id}`)} actions={<>{toolbar}{batch.trigger}{add}</>} />{searchInput}</>
       )}
       {batch.toolbar}
       <QueryState isPending={groupByOwner ? owners.isPending : list.isPending} error={groupByOwner ? owners.error : list.error}>

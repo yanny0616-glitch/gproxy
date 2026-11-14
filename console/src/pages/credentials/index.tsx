@@ -7,7 +7,9 @@ import type { CredentialDto } from "@/generated/sdk"
 import type { CredentialProviderDto } from "@/generated/app"
 import { CollectionPage } from "@/pages/identity/collection"
 import { credentialFields } from "@/pages/providers/fields"
-import { BatteryMedium } from "lucide-react"
+import { BatteryMedium, FlaskConical, LogIn, Upload } from "lucide-react"
+import { Switch } from "@/components/ui/switch"
+import { cn } from "@/lib/utils"
 import { Button } from "@/components/ui/button"
 import { Link } from "@/components/link"
 import { ErrorNotice, QueryState } from "@/components/state"
@@ -38,19 +40,20 @@ function CredentialCollection({ provider }: { provider: CredentialProviderDto })
   const [login, setLogin] = useState(false)
   const [importing, setImporting] = useState(false)
   return <div className="flex flex-col gap-4">
-    <div className="flex flex-wrap gap-2"><Button variant="outline" disabled={!provider.enabled} onClick={() => setImporting(true)}>{t("credentialImport.title")}</Button>
-    {provider.enabled && provider.loginModes.some(mode => mode !== "api_key") ? <Button className="self-start" onClick={() => setLogin(true)}>{t("management.loginAdd")}</Button> : null}
-    <Button variant="ghost" asChild><Link to="/credential-usage"><BatteryMedium data-icon="inline-start" />{t("credentialUsage.open")}</Link></Button></div>
     {health.error || toggle.error ? <ErrorNotice error={health.error || toggle.error} /> : null}
-    <CollectionPage creatable={provider.enabled} embedded id="credentials" family={credentials} filter={{ providerId: provider.id }} create={async body => {
+    <CollectionPage toolbar={<>
+      <Button variant="ghost" asChild><Link to="/credential-usage"><BatteryMedium data-icon="inline-start" />{t("credentialUsage.open")}</Link></Button>
+      <Button variant="outline" disabled={!provider.enabled} onClick={() => setImporting(true)}><Upload data-icon="inline-start" />{t("credentialImport.title")}</Button>
+      {provider.enabled && provider.loginModes.some(mode => mode !== "api_key") ? <Button variant="outline" onClick={() => setLogin(true)}><LogIn data-icon="inline-start" />{t("management.loginAdd")}</Button> : null}
+    </>} creatable={provider.enabled} embedded id="credentials" family={credentials} filter={{ providerId: provider.id }} create={async body => {
       if (!provider.enabled) return Promise.reject(new Error(t("management.disabled")))
       const row = await credentials.create({ ...body, providerId: provider.id })
       await initializeCredentials([row])
       return row
     }} rowId={row => row.id} rowLabel={row => row.label ?? row.id} searchable
-      columns={[{ key: "label", cell: row => row.label ?? row.id }, { key: "authKind", cell: row => t(`credentialKinds.${row.authKind}`, { defaultValue: row.authKind }) }, { key: "expiresAtMs", header: t("management.accessTokenExpiry"), cell: row => <CredentialExpiry value={row.expiresAtMs} pendingRefresh={provider.capabilities.refresh} /> }, { key: "status", cell: row => <Button size="sm" variant={row.status === "dead" ? "destructive" : "secondary"} title={t("management.healthReset")} aria-label={`${t("management.healthReset")}: ${row.label ?? row.id}`} disabled={busy} onClick={() => health.mutate(row.id)}>{t(`values.${row.status}`)}</Button> }, { key: "enabled", cell: row => <Button size="sm" variant={row.enabled ? "secondary" : "outline"} aria-label={`${t("fields.enabled")}: ${row.label ?? row.id}`} aria-pressed={row.enabled} disabled={busy} onClick={() => toggle.mutate(row)}>{t(row.enabled ? "fields.enabled" : "management.disabled")}</Button> }]}
+      columns={[{ key: "label", cell: row => row.label ?? row.id }, { key: "authKind", cell: row => t(`credentialKinds.${row.authKind}`, { defaultValue: row.authKind }) }, { key: "expiresAtMs", header: t("management.accessTokenExpiry"), cell: row => <CredentialExpiry value={row.expiresAtMs} pendingRefresh={provider.capabilities.refresh} /> }, { key: "status", cell: row => <button type="button" title={t("management.healthReset")} aria-label={`${t("management.healthReset")}: ${row.label ?? row.id}`} disabled={busy} onClick={() => health.mutate(row.id)} className="inline-flex items-center gap-1.5 rounded-full px-2 py-1 text-sm outline-none transition-colors hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-60"><span aria-hidden="true" className={cn("size-2 rounded-full", row.status === "dead" ? "bg-fill-critical" : "bg-fill-healthy")} />{t(`values.${row.status}`)}</button> }, { key: "enabled", cell: row => <Switch checked={row.enabled} aria-label={`${t("fields.enabled")}: ${row.label ?? row.id}`} disabled={busy} onCheckedChange={() => toggle.mutate(row)} /> }]}
       fields={credentialFields} renderForm={props => <CredentialForm {...props} providerId={provider.id} channel={provider.channel} credentialKinds={provider.credentialKinds} paidUsage={provider.capabilities.paidUsage} quotaCap={provider.capabilities.quotaQuery || provider.capabilities.paidUsage} />} onOpen={row => setDetail({ row, tab: "basic" })} onEdit={row => setDetail({ row, tab: "basic" })}
-      rowActions={row => <><Button variant="ghost" size="sm" disabled={!provider.enabled || !row.hasSecret} onClick={() => setTesting(row)}>{t("providers.models.test")}</Button></>}
+      rowActions={row => <Button variant="ghost" size="icon-sm" title={t("providers.models.test")} aria-label={`${t("providers.models.test")}: ${row.label ?? row.id}`} disabled={!provider.enabled || !row.hasSecret} onClick={() => setTesting(row)}><FlaskConical /></Button>}
     />
     {detail ? <CredentialDetails credential={detail.row} initialTab={detail.tab} provider={provider} onClose={() => setDetail(null)} /> : null}
     {testing ? <CredentialTest credential={testing} onClose={() => setTesting(null)} /> : null}

@@ -35,7 +35,6 @@ export function useConfigBatch<D, W, P>({ family, context, rows, onSaved, afterD
   const trigger = family.batch ? (
     <Button
       variant={active ? "secondary" : "outline"}
-      size="sm"
       aria-label={t("management.selectPage")}
       aria-pressed={active}
       disabled={action.isPending}

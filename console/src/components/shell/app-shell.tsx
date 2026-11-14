@@ -196,7 +196,7 @@ function TabBar({ sections, route, onMore, moreOpen }: {
   const items = sections.flatMap(section => section.items)
   const tabs = TAB_ROUTES.flatMap(target => items.filter(item => item.route === target)).slice(0, 4)
   const elsewhere = !tabs.some(item => item.route === route)
-  const cell = "flex min-h-14 w-full flex-col items-center justify-center gap-1 px-1 text-[0.6875rem] leading-none outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset"
+  const cell = "flex min-h-12 w-full flex-col items-center justify-center gap-1 px-1 text-[0.6875rem] leading-none outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset"
   return (
     <nav aria-label={t("shell.quickNavigation")} className="fixed inset-x-0 bottom-0 z-30 border-t border-border bg-background/95 pb-[env(safe-area-inset-bottom)] backdrop-blur lg:hidden">
       <ul className="mx-auto grid max-w-xl" style={{ gridTemplateColumns: `repeat(${tabs.length + 1}, minmax(0, 1fr))` }}>
@@ -254,7 +254,7 @@ export function AppShell({ children }: { children: ReactNode }) {
         <div className="h-full overflow-hidden rounded-3xl border border-sidebar-border shadow-sm"><Sidebar sections={sections} route={navRoute} /></div>
       </aside>
       <div className="min-w-0">
-        <header className="sticky top-0 z-30 flex min-h-14 items-center gap-2 bg-background/80 px-4 py-2 backdrop-blur lg:min-h-16 lg:px-8">
+        <header className="sticky top-0 z-30 flex min-h-12 items-center gap-2 bg-background/80 px-3.5 py-1.5 backdrop-blur lg:min-h-16 lg:px-8">
           <div className="min-w-0 flex-1 lg:hidden"><Brand /></div>
           {section && item && ActiveIcon ? (
             <div className="hidden min-w-0 items-center gap-2.5 text-sm lg:flex">
@@ -270,7 +270,7 @@ export function AppShell({ children }: { children: ReactNode }) {
           </div>
         </header>
         {/* The bottom padding clears the phone's fixed tab bar, plus the home indicator. */}
-        <main id="console-main" ref={mainRef} tabIndex={-1} aria-label={t("shell.mainContent")} className="scroll-mt-20 mx-auto w-full min-w-0 max-w-[1400px] px-4 pt-5 pb-[calc(5.5rem+env(safe-area-inset-bottom))] lg:px-8 lg:pt-7 lg:pb-10">
+        <main id="console-main" ref={mainRef} tabIndex={-1} aria-label={t("shell.mainContent")} className="scroll-mt-20 mx-auto w-full min-w-0 max-w-[1400px] px-3.5 pt-3 pb-[calc(4.75rem+env(safe-area-inset-bottom))] lg:px-8 lg:pt-7 lg:pb-10">
           {!context.scope && context.scopes.length ? <div className="mb-6 flex flex-col gap-2"><p>{t("management.chooseScope")}</p><Select onValueChange={value => { void context.switchScope?.(value).catch(error => toast.error(String(error))) }}><SelectTrigger aria-label={t("management.chooseScope")}><SelectValue placeholder={t("management.chooseScope")} /></SelectTrigger><SelectContent><SelectGroup>{context.scopes.map(scope => <SelectItem key={scope.selector} value={scope.selector}>{scope.name ?? t(`scope.${scope.kind}`)}</SelectItem>)}</SelectGroup></SelectContent></Select></div> : null}
           {children}
         </main>

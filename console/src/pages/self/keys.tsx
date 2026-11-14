@@ -14,15 +14,17 @@ import type { ApiKeyWrite, PortalKeyDto } from "@/generated/app"
 import { useState } from "react"
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 import { useTranslation } from "react-i18next"
-import { Plus } from "lucide-react"
+import { KeyRound, Pencil, Plus, RefreshCw, Trash2 } from "lucide-react"
 import { toast } from "sonner"
 import * as portal from "@/api/portal"
 import { useConsoleContext } from "@/capability/session"
 import { modelSource } from "@/api/options"
 import { SELF_KEYS_WRITE } from "@/capability/capability"
-import { BoolCell, InstantCell, MaybeCell } from "@/components/cells"
 import { ConfirmButton } from "@/components/confirm"
-import { DataTable } from "@/components/data-table"
+import { Pagination } from "@/components/data-table"
+import { formatInstant } from "@/lib/format"
+import { usePagination } from "@/lib/use-pagination"
+import { cn } from "@/lib/utils"
 import { Page, PageHeader } from "@/components/page"
 import { type FormField } from "@/components/record-form"
 import { KeySecretCell } from "@/components/key-secret-cell"
@@ -34,7 +36,7 @@ import { Button } from "@/components/ui/button"
 const KEYS = ["portal", "keys"] as const
 
 export function KeysPage() {
-  const { t } = useTranslation()
+  const { t, i18n } = useTranslation()
   const client = useQueryClient()
   const context = useConsoleContext()
   const maySetBudget = context.has("identity.api-keys.write") && context.has("configuration.quotas.write")
@@ -44,6 +46,10 @@ export function KeysPage() {
   const [token, setToken] = useState<string | null>(null)
 
   const list = useQuery({ queryKey: KEYS, queryFn: portal.keys.list })
+  const { page, pageSize, setPage, setPageSize } = usePagination("self-keys")
+  const rows = list.data ?? []
+  const currentPage = Math.min(page, Math.max(1, Math.ceil(rows.length / pageSize)))
+  const visible = rows.slice((currentPage - 1) * pageSize, currentPage * pageSize)
   const invalidate = () => client.invalidateQueries({ queryKey: KEYS })
   const fail = (error: Error) => toast.error(error.message)
 
@@ -100,41 +106,39 @@ export function KeysPage() {
         </Alert>
       )}
       <QueryState isPending={list.isPending} error={list.error}>
-        <DataTable storageKey="self-keys" paginate
-          columns={[
-            { key: "name", cell: (row) => row.name },
-            { key: "prefix", header: t("keys.value"), cell: (row) => <KeySecretCell key={`${row.id}:${row.prefix}`} prefix={row.prefix} revealable={row.hasSecret} reveal={() => portal.keys.reveal(row.id)} /> },
-            { key: "organizationId", cell: (row) => <MaybeCell value={row.organizationId} mono /> },
-            { key: "teamId", cell: (row) => <MaybeCell value={row.teamId} mono /> },
-            { key: "expiresAtMs", cell: (row) => <InstantCell value={row.expiresAtMs} /> },
-            { key: "enabled", cell: (row) => <BoolCell value={row.enabled} /> },
-          ]}
-          rows={list.data ?? []}
-          rowKey={(row) => row.id}
-          empty={<EmptyNotice title={t("keys.emptyTitle")} />}
-          actions={(row) => (
-            <>
-              {maySetBudget ? <Button size="sm" variant="ghost" onClick={() => setEditing({ row, tab: "basic" })}>{t("actions.edit")}</Button> : null}
-              {mayWrite ? (
-                <>
-                  <ConfirmButton
-                    title={t("confirm.rotateTitle", { name: row.name })}
-                    confirmLabel={t("actions.rotate")}
-                    onConfirm={() => rotate.mutate(row.id)}
-                  >
-                    {t("actions.rotate")}
-                  </ConfirmButton>
-                  <ConfirmButton
-                    title={t("confirm.deleteTitle", { name: row.name })}
-                    onConfirm={() => remove.mutate(row.id)}
-                  >
-                    {t("actions.delete")}
-                  </ConfirmButton>
-                </>
-              ) : null}
-            </>
-          )}
-        />
+        {rows.length === 0 ? <EmptyNotice title={t("keys.emptyTitle")} /> : (
+          <ul className="grid gap-3 xl:grid-cols-2">
+            {visible.map(row => (
+              <li key={row.id} data-slot="card" className={cn("flex min-w-0 flex-col gap-3 rounded-2xl bg-card p-4 ring-1 ring-foreground/10", !row.enabled && "opacity-70")}>
+                <div className="flex items-start gap-3">
+                  <span aria-hidden="true" className="flex size-10 shrink-0 items-center justify-center rounded-xl bg-secondary text-secondary-foreground"><KeyRound className="size-5" /></span>
+                  <div className="min-w-0 flex-1">
+                    <h2 className="truncate font-medium" title={row.name}>{row.name}</h2>
+                    <p className="mt-0.5 flex flex-wrap items-center gap-x-3 gap-y-0.5 text-xs text-muted-foreground">
+                      <span className="inline-flex items-center gap-1.5"><span aria-hidden="true" className={cn("size-2 rounded-full", row.enabled ? "bg-fill-healthy" : "bg-muted-foreground/40")} />{t(row.enabled ? "fields.enabled" : "values.disabled")}</span>
+                      {row.expiresAtMs != null ? <span>{t("fields.expiresAtMs")} {formatInstant(row.expiresAtMs, i18n.language)}</span> : null}
+                      {row.organizationId ? <span className="font-mono">{t("fields.organizationId")} {row.organizationId}</span> : null}
+                      {row.teamId ? <span className="font-mono">{t("fields.teamId")} {row.teamId}</span> : null}
+                    </p>
+                  </div>
+                  <div className="flex shrink-0 items-center gap-0.5">
+                    {maySetBudget ? <Button size="icon-sm" variant="ghost" title={t("actions.edit")} aria-label={`${t("actions.edit")}: ${row.name}`} onClick={() => setEditing({ row, tab: "basic" })}><Pencil /></Button> : null}
+                    {mayWrite ? (
+                      <>
+                        <ConfirmButton iconOnly title={t("confirm.rotateTitle", { name: row.name })} confirmLabel={t("actions.rotate")} onConfirm={() => rotate.mutate(row.id)}><RefreshCw /></ConfirmButton>
+                        <ConfirmButton iconOnly title={t("confirm.deleteTitle", { name: row.name })} onConfirm={() => remove.mutate(row.id)}><Trash2 /></ConfirmButton>
+                      </>
+                    ) : null}
+                  </div>
+                </div>
+                <div className="rounded-xl bg-muted/60 px-3 py-1.5">
+                  <KeySecretCell className="w-full items-center" key={`${row.id}:${row.prefix}`} prefix={row.prefix} revealable={row.hasSecret} reveal={() => portal.keys.reveal(row.id)} />
+                </div>
+              </li>
+            ))}
+          </ul>
+        )}
+        {rows.length > pageSize || currentPage > 1 ? <Pagination page={currentPage} pageSize={pageSize} total={rows.length} onPage={setPage} onPageSize={setPageSize} /> : null}
       </QueryState>
 
       <KeyCreateDialog

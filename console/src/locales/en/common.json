@@ -161,7 +161,8 @@
     "websocket": "WebSocket",
     "replace": "Replace text",
     "set": "Set field",
-    "disabled": "Disabled"
+    "disabled": "Disabled",
+    "settled": "Settled"
   },
   "fields": {
     "permissionEffect": "Access policy",

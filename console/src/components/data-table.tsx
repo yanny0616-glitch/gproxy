@@ -29,12 +29,12 @@ export type Column<T> = {
  * say they were there. Pinned, they are where a row's actions always are, at
  * whatever width, and the columns scroll underneath them.
  *
- * It needs an opaque background for that scrolled content to pass behind, and
- * a left border so the seam reads as an edge rather than a column boundary.
+ * It needs an opaque background for that scrolled content to pass behind; the
+ * frame's own surface colour, so that a table which fits shows no seam at all.
  * At a width where the table already fits there is nothing to stick to and
  * the rule costs nothing, which is why it is not behind a breakpoint.
  */
-const STUCK = "sticky right-0 z-10 border-l border-border bg-background"
+const STUCK = "sticky right-0 z-10 bg-card"
 
 /**
  * No single column may exceed this.
@@ -83,6 +83,18 @@ type TableProps<T> = {
   actions?: (row: T) => ReactNode
   onRowClick?: (row: T) => void
   renderCard?: (row: T) => ReactNode
+  /**
+   * Lay the table out to the width it is given instead of to its content.
+   *
+   * A log row has more attributes than a screen has room for, and laid out to
+   * content it was 1700px of table behind a horizontal scroll. With `fit` the
+   * table is exactly as wide as its frame: columns take the widths their
+   * `className` gives them, the ones without share what is left, and a value
+   * that does not fit is ellipsised rather than pushing its neighbours out.
+   * The caller keeps the column count to what a row can carry and puts the
+   * rest in the row's detail view.
+   */
+  fit?: boolean
 }
 
 // Record lists opt into paging; configuration and reference tables remain whole.
@@ -94,23 +106,27 @@ export function DataTable<T>({ paginate = false, resetPageKey = "", storageKey =
   return <div className="flex flex-col gap-3"><TableContent {...props} rows={rows} />{paginate ? <Pagination page={currentPage} pageSize={pageSize} total={props.rows.length} onPage={setPage} onPageSize={setPageSize} /> : null}</div>
 }
 
-function TableContent<T>({ columns, rows, rowKey, empty, actions, onRowClick, renderCard }: TableProps<T>) {
+function TableContent<T>({ columns, rows, rowKey, empty, actions, onRowClick, renderCard, fit = false }: TableProps<T>) {
   const { t } = useTranslation()
   const narrow = useMediaQuery(NARROW)
   if (rows.length === 0) return <>{empty}</>
+  // The row's name carries more weight than its attributes. A batch-select
+  // column, when present, sits in front of it.
+  const lead = columns[0]?.key === "selection" ? 1 : 0
+  const cap = fit ? "truncate" : CELL_CAP
   // A phone gets a list of cards rather than a table to scroll sideways: the
   // first column is the card's title, the rest read as label and value, and
   // the row's verbs sit along the bottom where a thumb reaches them. A caller
   // with its own card (`renderCard`) keeps it.
   if (narrow && !renderCard) return (
-    <ul className="grid gap-3" data-slot="row-cards">
+    <ul className="grid gap-2.5" data-slot="row-cards">
       {rows.map((row) => (
-        <li key={rowKey(row)} data-slot="row-card" className={cn("rounded-xl border border-border bg-card p-3 text-sm", onRowClick && "cursor-pointer")} onClick={onRowClick ? (event) => {
+        <li key={rowKey(row)} data-slot="row-card" className={cn("rounded-2xl bg-card px-3.5 py-3 text-sm ring-1 ring-foreground/10", onRowClick && "cursor-pointer")} onClick={onRowClick ? (event) => {
           if (!(event.target as HTMLElement).closest("a, button, input, select, textarea, [role='switch']")) onRowClick(row)
         } : undefined}>
-          {columns[0] ? <div className="min-w-0 text-base font-medium wrap-anywhere">{columns[0].cell(row)}</div> : null}
+          {columns[0] ? <div className="min-w-0 font-semibold wrap-anywhere">{columns[0].cell(row)}</div> : null}
           {columns.length > 1 ? (
-            <dl className="mt-2 grid grid-cols-[auto_minmax(0,1fr)] items-baseline gap-x-4 gap-y-1.5">
+            <dl className="mt-1.5 grid grid-cols-[auto_minmax(0,1fr)] items-baseline gap-x-4 gap-y-1 text-[0.8125rem]">
               {columns.slice(1).map((column) => (
                 <div key={column.key} className="col-span-2 grid grid-cols-subgrid">
                   <dt className="text-muted-foreground">{column.header ?? t(`fields.${column.key}`)}</dt>
@@ -119,7 +135,7 @@ function TableContent<T>({ columns, rows, rowKey, empty, actions, onRowClick, re
               ))}
             </dl>
           ) : null}
-          {actions ? <div className="mt-3 flex flex-wrap items-center justify-end gap-x-1 gap-y-2 border-t border-border pt-2">{actions(row)}</div> : null}
+          {actions ? <div className="mt-2 flex flex-wrap items-center justify-end gap-1 border-t border-border/60 pt-1.5">{actions(row)}</div> : null}
         </li>
       ))}
     </ul>
@@ -132,17 +148,17 @@ function TableContent<T>({ columns, rows, rowKey, empty, actions, onRowClick, re
     // and would take the sticky actions column out of the scroller it needs
     // to stick against.
     <>
-    {renderCard ? <div className="grid gap-3 md:hidden">{rows.map(row => <div key={rowKey(row)}>{renderCard(row)}</div>)}</div> : null}
-    <div className={cn("overflow-hidden rounded-lg border border-border", renderCard && "hidden md:block")}>
-      <Table>
+    {renderCard ? <div className="grid grid-cols-1 gap-2.5 md:hidden">{rows.map(row => <div key={rowKey(row)} className="min-w-0">{renderCard(row)}</div>)}</div> : null}
+    <div data-slot="table-frame" className={cn("overflow-hidden rounded-2xl bg-card ring-1 ring-foreground/10", renderCard && "hidden md:block")}>
+      <Table className={fit ? "table-fixed" : undefined}>
         <TableHeader>
           <TableRow>
             {columns.map((column) => (
-              <TableHead key={column.key} className={cn(CELL_CAP, column.className)}>
+              <TableHead key={column.key} className={cn(cap, column.key === "selection" && fit && "w-12", column.className)}>
                 {column.header ?? t(`fields.${column.key}`)}
               </TableHead>
             ))}
-            {actions ? <TableHead className={cn(STUCK, "text-right")}>{t("fields.actions")}</TableHead> : null}
+            {actions ? <TableHead className={cn(STUCK, "bg-[color-mix(in_oklch,var(--muted)_50%,var(--card))] text-right", fit && "w-14")}><span className="sr-only">{t("fields.actions")}</span></TableHead> : null}
           </TableRow>
         </TableHeader>
         <TableBody>
@@ -151,8 +167,8 @@ function TableContent<T>({ columns, rows, rowKey, empty, actions, onRowClick, re
               if (!event.currentTarget.contains(event.target as Node)) return
               if (!(event.target as HTMLElement).closest("a, button, input, select, textarea, [role='switch']")) onRowClick(row)
             } : undefined}>
-              {columns.map((column) => (
-                <TableCell key={column.key} className={cn(CELL_CAP, column.className)}>{column.cell(row)}</TableCell>
+              {columns.map((column, index) => (
+                <TableCell key={column.key} className={cn(cap, index === lead && "font-medium", column.className)}>{column.cell(row)}</TableCell>
               ))}
               {actions ? (
                 <TableCell className={cn(STUCK, "text-right whitespace-nowrap")}>
@@ -184,17 +200,18 @@ export function Pagination({ page, pageSize, total, onPage, onPageSize }: {
   const id = useId()
   const pages = Math.max(1, Math.ceil(total / pageSize))
   return (
-    <nav className="flex flex-wrap items-center justify-between gap-3 text-sm" aria-label={t("pagination.position", { page, pages, total })}>
-      <Field orientation="horizontal" className="w-auto gap-2">
-        <FieldLabel htmlFor={id} className="whitespace-nowrap">{t("pagination.pageSize")}</FieldLabel>
-        <Select value={String(pageSize)} onValueChange={value => onPageSize(Number(value) as PageSize)}>
-          <SelectTrigger id={id} size="sm"><SelectValue /></SelectTrigger>
-          <SelectContent><SelectGroup>{PAGE_SIZES.map(size => <SelectItem key={size} value={String(size)}>{size}</SelectItem>)}</SelectGroup></SelectContent>
-        </Select>
-      </Field>
-      <div className="flex items-center gap-2"><span aria-live="polite" aria-atomic="true">{t("pagination.position", { page, pages, total })}</span>
-        <Button variant="outline" size="icon-sm" aria-label={t("pagination.previous")} disabled={page <= 1} onClick={() => onPage(page - 1)}><ChevronLeft /></Button>
-        <Button variant="outline" size="icon-sm" aria-label={t("pagination.next")} disabled={page >= pages} onClick={() => onPage(page + 1)}><ChevronRight /></Button>
+    <nav className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 px-1 text-sm text-muted-foreground" aria-label={t("pagination.position", { page, pages, total })}>
+      <span aria-live="polite" aria-atomic="true" className="tabular-nums">{t("pagination.position", { page, pages, total })}</span>
+      <div className="flex items-center gap-1">
+        <Field orientation="horizontal" className="mr-2 w-auto gap-2">
+          <FieldLabel htmlFor={id} className="font-normal whitespace-nowrap text-muted-foreground">{t("pagination.pageSize")}</FieldLabel>
+          <Select value={String(pageSize)} onValueChange={value => onPageSize(Number(value) as PageSize)}>
+            <SelectTrigger id={id} size="sm"><SelectValue /></SelectTrigger>
+            <SelectContent><SelectGroup>{PAGE_SIZES.map(size => <SelectItem key={size} value={String(size)}>{size}</SelectItem>)}</SelectGroup></SelectContent>
+          </Select>
+        </Field>
+        <Button variant="ghost" size="icon-sm" aria-label={t("pagination.previous")} disabled={page <= 1} onClick={() => onPage(page - 1)}><ChevronLeft /></Button>
+        <Button variant="ghost" size="icon-sm" aria-label={t("pagination.next")} disabled={page >= pages} onClick={() => onPage(page + 1)}><ChevronRight /></Button>
       </div>
     </nav>
   )

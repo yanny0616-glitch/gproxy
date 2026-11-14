@@ -17,6 +17,8 @@
 
 import { SearchableSelect } from "@/components/searchable-select"
 import { Fragment, useId, useState, type ReactNode } from "react"
+import { ChevronRight } from "lucide-react"
+import { cn } from "@/lib/utils"
 import { useTranslation } from "react-i18next"
 import { ProxyControl, type ProxySettings } from "@/components/proxy-control"
 import { ErrorNotice } from "@/components/state"
@@ -100,6 +102,9 @@ type DialogProps = {
   extraAfter?: string
   advancedExtra?: ReactNode
   advancedFields?: readonly string[]
+  /** Lay short fields out two to a row. Unset, a form does so on its own once
+   *  it has enough fields that a single column would be a long scroll. */
+  columns?: 1 | 2
 }
 
 /**
@@ -110,7 +115,34 @@ type DialogProps = {
  * who cancels a half-typed edit and reopens it gets the row back rather than
  * their abandoned draft, and React never has to cascade a render to do it.
  */
-function RecordForm({ fields, original, mode, onSubmit, pending, submitDisabled, error, extra, extraAfter, advancedExtra, advancedFields, onOpenChange, inline = false }: DialogProps & { inline?: boolean }) {
+/** Past this many fields a single column is a long scroll; pair the short ones. */
+const WIDE_FROM = 7
+/** A field that needs the whole row: free text, a labelled switch, a compound control. */
+const takesRow = (field: FormField) => field.kind === "json" || field.kind === "lines" || field.kind === "switch" || field.kind === "proxy" || !!field.description
+
+/**
+ * Which fields span both columns: the ones that need the width, and any short
+ * field that would otherwise sit alone in a row beside an empty cell — the
+ * last of an odd run, or one caught between two full-width neighbours.
+ */
+function fullRows(fields: FormField[], breakAfter?: string) {
+  const full = new Set<string>()
+  let open: FormField | null = null
+  for (const field of fields) {
+    if (takesRow(field)) {
+      if (open) full.add(open.name)
+      open = null
+      full.add(field.name)
+      continue
+    }
+    open = open ? null : field
+    if (open && breakAfter === field.name) { full.add(field.name); open = null }
+  }
+  if (open) full.add(open.name)
+  return full
+}
+
+function RecordForm({ fields, original, mode, onSubmit, pending, submitDisabled, error, extra, extraAfter, advancedExtra, advancedFields, onOpenChange, columns, inline = false }: DialogProps & { inline?: boolean }) {
   const { t } = useTranslation()
   const formId = useId()
   const offered = fields.filter((field) => mode === "create" || !field.createOnly)
@@ -149,24 +181,28 @@ function RecordForm({ fields, original, mode, onSubmit, pending, submitDisabled,
     onSubmit(body)
   }
 
+  const secondary = offered.filter(field => advancedFields?.includes(field.name))
+  const primary = offered.filter(field => !advancedFields?.includes(field.name))
+  const full = new Set([...fullRows(primary, extra ? extraAfter : undefined), ...fullRows(secondary)])
   const renderField = (field: FormField) => {
     const id = `${formId}-${field.name}`
     const label = <FieldLabel htmlFor={id}>{field.label ?? t(`fields.${field.name}`)}{field.required && mode === "create" ? <span aria-hidden className="text-destructive"> *</span> : null}</FieldLabel>
-    return <Fragment key={field.name}><Field data-invalid={invalid?.name === field.name} orientation={field.kind === "switch" ? "horizontal" : "vertical"}>
+    return <Fragment key={field.name}><Field data-field-span={full.has(field.name) ? "full" : undefined} data-invalid={invalid?.name === field.name} orientation={field.kind === "switch" ? "horizontal" : "vertical"}>
       {field.description ? <FieldContent>{label}<FieldDescription id={`${id}-description`}>{field.description}</FieldDescription></FieldContent> : label}
       <Control id={id} required={!!field.required && mode === "create"} invalid={invalid?.name === field.name} field={field} values={values} original={original} value={values[field.name] ?? ""} onChange={next => { setValues(current => ({ ...current, [field.name]: next })); if (invalid?.name === field.name) setInvalid(null) }} />
       {invalid?.name === field.name ? <FieldError id={`${id}-error`}>{invalid.message}</FieldError> : null}
-    </Field>{extraAfter === field.name ? extra : null}</Fragment>
+    </Field>{extraAfter === field.name && extra ? <div data-field-span="full">{extra}</div> : null}</Fragment>
   }
-  const secondary = offered.filter(field => advancedFields?.includes(field.name))
+  const wide = (columns ?? (offered.length >= WIDE_FROM ? 2 : 1)) === 2
+  const grid = wide ? "sm:grid-cols-2" : "sm:grid-cols-1"
   const controls = <form id={formId} noValidate onSubmit={event => { event.preventDefault(); submit() }}>
     {error ? <ErrorNotice error={error} /> : null}
-    <fieldset disabled={pending}><FieldGroup className="sm:grid-cols-1">
-      {offered.filter(field => !advancedFields?.includes(field.name)).map(renderField)}
-      {!extraAfter ? extra : null}
-      {secondary.length || advancedExtra ? <details className="group">
-        <summary className="cursor-pointer text-sm font-medium text-muted-foreground hover:text-foreground">{t("limits.advanced")}</summary>
-        <FieldGroup className="pt-5 sm:grid-cols-1">{advancedExtra}{secondary.map(renderField)}</FieldGroup>
+    <fieldset disabled={pending}><FieldGroup className={grid}>
+      {primary.map(renderField)}
+      {!extraAfter && extra ? <div data-field-span="full">{extra}</div> : null}
+      {secondary.length || advancedExtra ? <details data-field-span="full" className="group rounded-2xl bg-muted/50 ring-1 ring-foreground/5">
+        <summary className="flex cursor-pointer list-none items-center gap-2 rounded-2xl px-4 py-3 text-sm font-medium [&::-webkit-details-marker]:hidden"><ChevronRight aria-hidden="true" className="size-4 text-muted-foreground transition-transform group-open:rotate-90" />{t("limits.advanced")}</summary>
+        <FieldGroup className={cn("px-4 pb-4", grid)}>{advancedExtra ? <div data-field-span="full">{advancedExtra}</div> : null}{secondary.map(renderField)}</FieldGroup>
       </details> : null}
     </FieldGroup></fieldset>
   </form>
@@ -174,7 +210,7 @@ function RecordForm({ fields, original, mode, onSubmit, pending, submitDisabled,
     {!inline ? <Button variant="outline" disabled={pending} onClick={() => onOpenChange(false)}>{t("actions.cancel")}</Button> : null}
     <Button type="submit" form={formId} disabled={pending || submitDisabled}>{t(mode === "create" ? "actions.create" : "actions.save")}</Button>
   </>
-  return inline ? <div className="flex flex-col gap-4">{controls}<div className="flex justify-end gap-2">{actions}</div></div>
+  return inline ? <div className="flex flex-col gap-4">{controls}<div data-slot="form-actions" className="flex justify-end gap-2">{actions}</div></div>
     : <><DialogBody className="flex flex-col gap-4">{controls}</DialogBody><DialogFooter>{actions}</DialogFooter></>
 
 }
@@ -184,7 +220,7 @@ export function RecordDialog(props: DialogProps) {
   const { open, onOpenChange, title, original } = props
   return (
     <Dialog open={open} onOpenChange={value => { if (!props.pending) onOpenChange(value) }}>
-      <DialogContent aria-describedby={undefined} className="sm:max-w-md" closeLabel={t("actions.close")}>
+      <DialogContent aria-describedby={undefined} className={(props.columns ?? (props.fields.length >= WIDE_FROM ? 2 : 1)) === 2 ? "sm:max-w-2xl" : "sm:max-w-md"} closeLabel={t("actions.close")}>
         <DialogHeader>
           <DialogTitle>{title}</DialogTitle>
         </DialogHeader>

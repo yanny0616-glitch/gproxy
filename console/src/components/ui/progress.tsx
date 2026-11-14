@@ -16,7 +16,7 @@ function Progress({
     <ProgressPrimitive.Root
       data-slot="progress"
       className={cn(
-        "relative flex h-1 w-full items-center overflow-x-hidden overflow-y-hidden rounded-full bg-muted",
+        "relative flex h-1.5 w-full items-center overflow-x-hidden overflow-y-hidden rounded-full bg-muted",
         className
       )}
       value={value}
@@ -24,7 +24,7 @@ function Progress({
     >
       <ProgressPrimitive.Indicator
         data-slot="progress-indicator"
-        className={cn("size-full flex-1 transition-all", { default: "bg-primary", success: "bg-state-healthy", warning: "bg-state-warning", destructive: "bg-destructive" }[tone], !determinate && "animate-pulse")}
+        className={cn("size-full flex-1 transition-all", { default: "bg-primary", success: "bg-fill-healthy", warning: "bg-fill-warning", destructive: "bg-fill-critical" }[tone], !determinate && "animate-pulse")}
         style={determinate ? { transform: `translateX(-${100 - value}%)` } : undefined}
       />
     </ProgressPrimitive.Root>

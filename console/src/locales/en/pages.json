@@ -1079,7 +1079,20 @@
     "metrics": "Upstream usage data",
     "deleteAll": "Delete all",
     "deleteAllConfirm": "Delete every record here? This cannot be undone. Requests still in progress are kept.",
-    "deleted": "Deleted {{count}} records"
+    "deleted": "Deleted {{count}} records",
+    "viewMode": "View",
+    "json": "JSON",
+    "ttftMs": "Time to first token",
+    "firstResponseMs": "Time to first byte",
+    "endedAtMs": "Ended",
+    "completeness": "Completeness",
+    "serviceTier": "Service tier",
+    "exchanges": "Upstream calls",
+    "tokens": "Tokens",
+    "sides": {
+      "downstream": "Downstream",
+      "upstream": "Upstream"
+    }
   },
   "modelRoutes": {
     "modelsFallback": "Could not refresh upstream models. Showing saved models; you can still enter any model ID.",

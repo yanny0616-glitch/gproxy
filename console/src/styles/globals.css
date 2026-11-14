@@ -30,6 +30,11 @@
   --color-state-critical: var(--state-critical);
   --color-state-disabled: var(--state-disabled);
   --color-state-info: var(--state-info);
+  --color-fill-healthy: var(--fill-healthy);
+  --color-fill-warning: var(--fill-warning);
+  --color-fill-critical: var(--fill-critical);
+  --color-fill-disabled: var(--fill-disabled);
+  --color-fill-info: var(--fill-info);
   --color-sidebar: var(--sidebar);
   --color-sidebar-foreground: var(--sidebar-foreground);
   --color-sidebar-accent: var(--sidebar-accent);
@@ -73,6 +78,14 @@
   --state-critical: oklch(0.5 0.2 27);
   --state-disabled: oklch(0.47 0 0);
   --state-info: oklch(0.44 0.14 250);
+  /* Fills — bars, meters, dots. The state colours above are dark enough to
+     be text; as a painted area that weight is only wanted where the theme
+     says so, hence a separate set. */
+  --fill-healthy: var(--state-healthy);
+  --fill-warning: var(--state-warning);
+  --fill-critical: var(--state-critical);
+  --fill-disabled: var(--state-disabled);
+  --fill-info: var(--state-info);
   --scrollbar-thumb: color-mix(in oklch, var(--muted-foreground) 42%, transparent);
   --scrollbar-thumb-hover: color-mix(in oklch, var(--foreground) 58%, transparent);
   --scrollbar-track: color-mix(in oklch, var(--muted) 38%, transparent);
@@ -110,6 +123,11 @@
   --state-critical: oklch(0.72 0.17 27);
   --state-disabled: oklch(0.68 0 0);
   --state-info: oklch(0.74 0.12 250);
+  --fill-healthy: var(--state-healthy);
+  --fill-warning: var(--state-warning);
+  --fill-critical: var(--state-critical);
+  --fill-disabled: var(--state-disabled);
+  --fill-info: var(--state-info);
   --hero: linear-gradient(140deg, oklch(0.3 0.06 262), oklch(0.24 0.04 235) 60%, oklch(0.22 0.03 200));
 }
 
@@ -144,6 +162,16 @@
   --state-critical: oklch(0.52 0.2 22);
   --state-disabled: oklch(0.49 0.035 30);
   --state-info: oklch(0.46 0.13 285);
+  --fill-healthy: oklch(0.76 0.1 168);
+  --fill-warning: oklch(0.83 0.11 80);
+  --fill-critical: oklch(0.7 0.16 20);
+  --fill-disabled: oklch(0.84 0.02 40);
+  --fill-info: oklch(0.76 0.1 292);
+  --field-bg: oklch(0.978 0.011 45);
+  --field-edge: oklch(0.87 0.03 20);
+  --field-edge-hover: oklch(0.8 0.06 12);
+  --field-focus: oklch(0.7 0.14 8);
+  --field-halo: oklch(0.82 0.09 8 / 0.24);
   --radius: 1rem;
   --hero: linear-gradient(140deg, oklch(0.89 0.075 8), oklch(0.91 0.06 320) 52%, oklch(0.93 0.05 205));
   --cute-shadow: 0 1px 2px oklch(0.6 0.1 10 / 0.06), 0 8px 24px -10px oklch(0.6 0.12 10 / 0.22);
@@ -301,24 +329,150 @@
   }
 }
 
-/* Coarse pointers need larger targets without changing desktop density. */
+/* Phones get the same density as the desktop, not a large-print mode.
+   Upstream stretched every control to 44px on a coarse pointer, and with
+   16px inputs and full desktop type on a 390px screen the console read as an
+   accessibility setting nobody had asked for: four rows of content per
+   screen. A finger still needs more than a 24px icon button, so the small
+   sizes are floored at 2.125rem — the size of a default button — and nothing
+   is raised above that. The root size steps down one notch as well, which
+   scales type and spacing together since both are in rem. */
 @media (pointer: coarse) {
-  /* A text button stretched to 44px tall with its desktop padding is nearly
-     a circle; give it the width to read as a pill. */
-  [data-slot="button"]:not([data-size^="icon"]) {
-    padding-inline: 0.875rem;
-  }
-
+  [data-slot="button"],
   [data-slot="toggle-group-item"],
   [data-slot="select-trigger"] {
-    min-width: 44px;
-    min-height: 44px;
+    min-width: 2.125rem;
+    min-height: 2.125rem;
+  }
+}
+
+@media (max-width: 47.9375rem) {
+  html {
+    font-size: 15px;
+  }
+
+  [data-slot="dialog-header"] {
+    padding: 0.875rem 3rem 0.875rem 1rem;
+  }
+
+  [data-slot="dialog-header"] [data-slot="dialog-title"] {
+    font-size: 1rem;
+  }
+
+  [data-slot="dialog-body"] {
+    padding: 1rem;
+  }
+
+  [data-slot="dialog-footer"] {
+    padding: 0.75rem 1rem;
   }
 
   [data-slot="input"],
-  [data-slot="input-group"] {
-    min-height: 44px;
+  [data-slot="textarea"],
+  [data-slot="input-group-control"] {
+    font-size: 0.9375rem;
   }
+}
+
+/* iOS Safari zooms the page when a focused field's text is under 16px, and
+   does not zoom back. Only there do fields keep the larger size. */
+@supports (-webkit-touch-callout: none) {
+  @media (max-width: 47.9375rem) {
+    [data-slot="input"],
+    [data-slot="textarea"],
+    [data-slot="input-group-control"],
+    [data-slot="select-trigger"] {
+      font-size: 16px;
+    }
+  }
+}
+
+/* Shape, shared by every theme. Upstream's 32px hairline-outlined fields and
+   tight buttons read as a dense admin form; all three themes move to roomier
+   controls, filled field wells and softer corners. Colour stays per theme. */
+[data-slot="input"],
+[data-slot="input-group"],
+[data-slot="select-trigger"]:not([data-size="sm"]) {
+  min-height: 2.5rem;
+  border-radius: 0.75rem;
+}
+
+[data-slot="input"],
+[data-slot="select-trigger"]:not([data-size="sm"]) {
+  padding-inline: 0.875rem;
+}
+
+[data-slot="select-trigger"][data-size="sm"] {
+  border-radius: 0.625rem;
+}
+
+[data-slot="textarea"] {
+  border-radius: 0.75rem;
+  padding: 0.625rem 0.875rem;
+}
+
+[data-slot="input"],
+[data-slot="textarea"],
+[data-slot="select-trigger"],
+[data-slot="input-group"] {
+  border-color: color-mix(in oklch, var(--input) 30%, var(--border));
+  background: color-mix(in oklch, var(--muted) 55%, var(--card));
+  transition: border-color 0.15s, box-shadow 0.15s, background-color 0.15s;
+}
+
+[data-slot="input"]:hover,
+[data-slot="textarea"]:hover,
+[data-slot="select-trigger"]:hover,
+[data-slot="input-group"]:hover {
+  border-color: color-mix(in oklch, var(--input) 65%, var(--border));
+}
+
+[data-slot="input"]:focus-visible,
+[data-slot="textarea"]:focus-visible,
+[data-slot="select-trigger"]:focus-visible,
+[data-slot="select-trigger"][data-state="open"],
+[data-slot="input-group"]:has([data-slot="input-group-control"]:focus-visible) {
+  border-color: var(--ring);
+  background: var(--card);
+  box-shadow: 0 0 0 4px color-mix(in oklch, var(--ring) 18%, transparent);
+}
+
+[data-slot="input"][aria-invalid="true"],
+[data-slot="textarea"][aria-invalid="true"],
+[data-slot="select-trigger"][aria-invalid="true"],
+[data-slot="input-group"]:has([aria-invalid="true"]) {
+  border-color: var(--destructive);
+  box-shadow: 0 0 0 4px color-mix(in oklch, var(--destructive) 14%, transparent);
+}
+
+/* A field inside a group is drawn by the group. */
+[data-slot="input-group"] :is([data-slot="input-group-control"]) {
+  background: transparent;
+  box-shadow: none;
+}
+
+[data-slot="button"][data-size="default"] {
+  min-height: 2.25rem;
+  border-radius: 0.75rem;
+  padding-inline: 1rem;
+}
+
+[data-slot="button"][data-size="sm"] {
+  border-radius: 0.625rem;
+}
+
+[data-slot="button"][data-size="lg"] {
+  min-height: 2.75rem;
+  border-radius: 0.875rem;
+  padding-inline: 1.25rem;
+}
+
+[data-slot="button"][data-size^="icon"] {
+  border-radius: 0.625rem;
+}
+
+[data-slot="field-label"] {
+  font-weight: 500;
 }
 
 /* —— Cute theme: shape and depth ——
@@ -376,39 +530,6 @@ html.cute:lang(zh-TW) {
   background: var(--card);
 }
 
-/* Chunkier, friendlier controls: upstream's 32px fields read as a dense
-   admin form, which is the look this theme is leaving behind. */
-.cute [data-slot="input"],
-.cute [data-slot="input-group"],
-.cute [data-slot="select-trigger"]:not([data-size="sm"]) {
-  min-height: 2.5rem;
-  border-radius: 0.75rem;
-}
-
-.cute [data-slot="input"],
-.cute [data-slot="select-trigger"]:not([data-size="sm"]) {
-  padding-inline: 0.875rem;
-}
-
-.cute [data-slot="textarea"] {
-  border-radius: 0.75rem;
-  padding: 0.625rem 0.875rem;
-}
-
-.cute [data-slot="button"][data-size="default"] {
-  min-height: 2.25rem;
-  padding-inline: 1rem;
-}
-
-.cute [data-slot="button"][data-size="lg"] {
-  min-height: 2.75rem;
-  padding-inline: 1.25rem;
-}
-
-.cute [data-slot="field-label"] {
-  font-weight: 500;
-}
-
 /* Fields are soft filled wells rather than outlined boxes: a faint tinted
    fill with a hairline edge at rest, lifting to a white surface with a thin
    rose edge and a wide, pale halo on focus. The halo replaces upstream's 3px
@@ -452,16 +573,8 @@ html.cute:lang(zh-TW) {
   color: oklch(0.66 0.03 30);
 }
 
-.cute [data-slot="table-container"] {
-  border-radius: var(--radius);
-  background: var(--card);
+.cute [data-slot="table-frame"] {
   box-shadow: var(--cute-shadow);
-}
-
-/* The pinned actions column paints its own background so cells can scroll
-   under it; here that has to be the card's, not the page's. */
-.cute [data-slot="table-container"] :is(th, td).sticky {
-  background: var(--card);
 }
 
 .cute [data-slot="table-container"] th.sticky {
@@ -469,8 +582,6 @@ html.cute:lang(zh-TW) {
 }
 
 .cute [data-slot="row-card"] {
-  border-color: transparent;
-  border-radius: var(--radius);
   box-shadow: var(--cute-shadow);
 }
 
@@ -491,7 +602,7 @@ html.cute:lang(zh-TW) {
 }
 
 .cute [data-slot="progress"] {
-  background: color-mix(in oklch, var(--primary) 18%, var(--muted));
+  background: color-mix(in oklch, var(--foreground) 7%, var(--card));
 }
 
 .cute ::selection {
@@ -516,5 +627,72 @@ html.cute:lang(zh-TW) {
 
   [data-slot="tabs-list"][data-variant="line"] > [data-slot="tabs-trigger"] {
     flex: none;
+  }
+}
+
+/* A card inside a dialog is a grouping, not a floating surface: the dialog is
+   already the raised layer, and a second shadowed card of the same colour on
+   top of it reads as a smudge. Flat, faintly tinted, no outline. Placed last
+   so it also wins over the cute theme's card shadow. */
+[data-slot="dialog-body"] [data-slot="card"] {
+  background: color-mix(in oklch, var(--muted) 65%, var(--card));
+  box-shadow: none;
+}
+
+[data-slot="dialog-body"] [data-slot="card"] [data-slot="card"] {
+  background: var(--card);
+}
+
+/* A combobox is a field that happens to be built from a button: it sits in
+   forms beside inputs and selects, and at a button's height and fill it made
+   every filter row two different sizes. It takes the field's shape and well
+   here, last, so it also wins over the themes' button rules. */
+html {
+  --field-bg: color-mix(in oklch, var(--muted) 55%, var(--card));
+  --field-edge: color-mix(in oklch, var(--input) 30%, var(--border));
+  --field-edge-hover: color-mix(in oklch, var(--input) 65%, var(--border));
+  --field-focus: var(--ring);
+  --field-halo: color-mix(in oklch, var(--ring) 18%, transparent);
+}
+
+button[role="combobox"][data-variant] {
+  min-height: 2.5rem;
+  border-radius: 0.75rem;
+  padding-inline: 0.875rem;
+  border-color: var(--field-edge);
+  background: var(--field-bg);
+  box-shadow: none;
+  font-weight: 400;
+}
+
+button[role="combobox"][data-variant]:hover {
+  border-color: var(--field-edge-hover);
+  background: var(--field-bg);
+}
+
+button[role="combobox"][data-variant]:is(:focus-visible, [aria-expanded="true"]) {
+  border-color: var(--field-focus);
+  background: var(--card);
+  box-shadow: 0 0 0 4px var(--field-halo);
+  outline: none;
+}
+
+/* The save bar of a form laid out inside a dialog stays in view while the
+   form scrolls under it, instead of waiting at the end of a long form. */
+[data-slot="dialog-body"] [data-slot="form-actions"] {
+  position: sticky;
+  bottom: -1.25rem;
+  z-index: 1;
+  margin: 0 -1.25rem -1.25rem;
+  padding: 0.75rem 1.25rem;
+  border-top: 1px solid var(--border);
+  background: var(--popover);
+}
+
+@media (max-width: 47.9375rem) {
+  [data-slot="dialog-body"] [data-slot="form-actions"] {
+    bottom: -1rem;
+    margin: 0 -1rem -1rem;
+    padding: 0.625rem 1rem;
   }
 }

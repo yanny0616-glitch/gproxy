@@ -4,9 +4,12 @@ import { useTranslation } from "react-i18next"
 import { toast } from "sonner"
 import { Button } from "@/components/ui/button"
 import { copyText } from "@/lib/copy-text"
+import { cn } from "@/lib/utils"
 
 /** Plaintext stays in this cell, never in the list query cache. */
-export function KeySecretCell({ prefix, revealable, reveal }: {
+export function KeySecretCell({ prefix, revealable, reveal, className }: {
+  /** Width of the cell; a table column needs a fixed one, a card fills its row. */
+  className?: string
   prefix: string
   revealable: boolean
   reveal: () => Promise<{ token: string }>
@@ -46,7 +49,7 @@ export function KeySecretCell({ prefix, revealable, reveal }: {
   }
   const label = secret ? t("keys.hide") : revealable ? t("actions.reveal") : t("keys.notRetained")
   return (
-    <div className="flex w-64 max-w-full items-start gap-1">
+    <div className={cn("flex max-w-full items-start gap-1", className ?? "w-64")}>
       <code className="min-w-0 flex-1 break-all whitespace-normal py-1 font-mono text-xs select-all">{secret ?? `${prefix}••••••••`}</code>
       {secret ? <Button variant="ghost" size="icon-xs" aria-label={t("actions.copy")} title={t("actions.copy")} onClick={() => void copy()}><Copy /></Button> : null}
       <Button

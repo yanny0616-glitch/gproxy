@@ -74,7 +74,7 @@ export function HistoryFilters({ onApply, logs = false, summary = false, reasons
         </Select>
       </Field> : null}
     </FieldGroup>
-    <div className="flex gap-2"><Button type="submit" size="sm">{t("observation.apply")}</Button><Button type="button" size="sm" variant="outline" onClick={() => { setDraft({}); onApply({}) }}>{t("observation.reset")}</Button></div>
+    <div className="flex gap-2"><Button type="submit">{t("observation.apply")}</Button><Button type="button" variant="outline" onClick={() => { setDraft({}); onApply({}) }}>{t("observation.reset")}</Button></div>
   </form>
   </div>
 }

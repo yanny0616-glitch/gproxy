@@ -161,7 +161,8 @@
     "websocket": "WebSocket",
     "replace": "文字替換",
     "set": "設定欄位",
-    "disabled": "已停用"
+    "disabled": "已停用",
+    "settled": "已結算"
   },
   "fields": {
     "permissionEffect": "存取策略",

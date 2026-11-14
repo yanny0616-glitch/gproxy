@@ -161,7 +161,8 @@
     "websocket": "WebSocket",
     "replace": "文本替换",
     "set": "设置字段",
-    "disabled": "已禁用"
+    "disabled": "已禁用",
+    "settled": "已结算"
   },
   "fields": {
     "permissionEffect": "访问策略",
