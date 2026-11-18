@@ -291,6 +291,9 @@
   "setting": {
     "allowedHeaders": "全域請求標頭白名單",
     "allowedHeadersHelp": "在渠道和供應商白名單之外額外允許的請求標頭。",
+    "footerText": "頁尾文字",
+    "footerTextHelp": "顯示於登入頁和控制台底部。留空可隱藏頁尾。",
+    "footerUrl": "頁尾連結（選填）",
     "instanceName": "執行個體名稱",
     "oauthClientAllowlist": "允許的 OAuth 用戶端",
     "connectionProfileId": "預設 HTTP 用戶端設定",
@@ -448,6 +451,7 @@
     "cacheIndex": "斷點序號",
     "cacheIndexHelp": "留空選擇最後一個；正數從 1 開始，負數從末尾計數。",
     "ttl": "快取有效期",
+    "patchOperations": "修補操作陣列（RFC 6902）",
     "jsonValue": "JSON 值",
     "filters": "比對條件（選填）",
     "invalidOperations": "操作篩選必須是包含 operation 和 dialect 的物件陣列。",
@@ -464,7 +468,7 @@
     "templateHelp": {
       "system_text": "在所選協定的系統提示前置或附加文字。",
       "cache_breakpoint": "標記 Claude 或 OpenAI Chat/Responses 原生快取斷點，僅作用於所選協定。",
-      "rewrite": "按路徑設定、刪除或遞迴合併 JSON 欄位。",
+      "rewrite": "按路徑設定、刪除或合併欄位，或對本文套用 JSON Patch 操作。",
       "transform": "按路徑或正規表示式替換請求和回應內容，也可修改請求 Query 或回應標頭。",
       "header": "新增、覆寫或合併出站 HTTP 請求標頭。合併保留既有值並附加不同的新值。"
     },
@@ -482,6 +486,7 @@
       "set": "設定",
       "delete": "刪除",
       "merge": "遞迴合併",
+      "json_patch": "JSON Patch",
       "header_set": "新增 / 覆寫",
       "header_merge": "合併",
       "body": "本文",
@@ -870,7 +875,8 @@
     "chooseScope": "選擇管理範圍",
     "newPriceRule": "新增另一條價格規則",
     "cleanupFailed": "記錄已刪除，但關聯規則清理失敗：{{message}}",
-    "groupTruncated": "僅顯示 {{total}} 筆中的 {{shown}} 筆"
+    "groupTruncated": "僅顯示 {{total}} 筆中的 {{shown}} 筆",
+    "everyoneGroup": "全部使用者"
   },
   "limits": {
     "cycleCost": "花費",
@@ -1232,6 +1238,26 @@
     "progress": "正在下載字型… {{progress}}%",
     "download": "下載介面字型",
     "remove": "刪除字型並使用系統字型"
+  },
+  "consoleBundle": {
+    "title": "自訂前端",
+    "description": "上傳你自己的前端靜態建置（zip），取代 /console 上的內建前端。把下面的 AGENTS.md 交給負責建置的 AI。",
+    "loading": "正在檢查前端套件…",
+    "builtin": "正在使用內建前端。",
+    "installed": "已安裝自訂前端（{{files}} 個檔案，{{size}} MiB，上傳於 {{time}}）。目前檢視的是內建前端。",
+    "recovery": "在任何瀏覽器中回到內建前端，請開啟",
+    "upload": "上傳前端 zip",
+    "replace": "取代前端 zip",
+    "open": "開啟自訂前端",
+    "remove": "還原內建前端",
+    "removeConfirm": "刪除已上傳的前端並還原內建前端？",
+    "uploaded": "前端已上傳。開啟自訂前端即可使用。",
+    "removed": "已還原內建前端。",
+    "guide": "檢視 AGENTS.md",
+    "guideHelp": "給建置前端的 AI 看的說明：託管規則、API，以及前端必須保留的內容（設定中的按鈕和關於頁面）。",
+    "copy": "複製",
+    "copied": "已複製",
+    "download": "下載 AGENTS.md"
   },
   "credentialUsage": {
     "allProviders": "全部",

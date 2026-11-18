@@ -1,6 +1,7 @@
 import { inShell } from "@/lib/transport"
 import { FontSettings } from "@/components/font-settings"
 import { ApplicationSettings } from "./application"
+import { ConsoleBundleSettings } from "./console-bundle"
 import { useId, useState, type FormEvent } from "react"
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 import { useTranslation } from "react-i18next"
@@ -86,6 +87,7 @@ export function SettingsPage() {
           </QueryState>
         </div>
         {!inShell && info.data?.fontManagement && tab === "general" ? <FontSettings /> : null}
+        {!inShell && info.data?.fontManagement && tab === "general" ? <ConsoleBundleSettings /> : null}
         {inShell ? <TabsContent value="application"><ApplicationSettings /></TabsContent> : null}
         {canTransfer ? <TabsContent value="transfer"><TransferPanel /></TabsContent> : null}
         </div>
@@ -187,7 +189,7 @@ function SettingsForm({ original }: { original: SettingsDto }) {
     return (
       <Input
         id={inputId}
-        type={field.kind === "number" ? "number" : "text"}
+        type={field.kind}
         step={1}
         min={field.min}
         required={!field.nullable}
@@ -202,7 +204,7 @@ function SettingsForm({ original }: { original: SettingsDto }) {
                   ? null
                   : ""
                 : Number(e.target.value)
-              : e.target.value,
+              : e.target.value || (field.nullable ? null : ""),
           )
         }
       />
@@ -221,6 +223,7 @@ function SettingsForm({ original }: { original: SettingsDto }) {
               >
                 <FieldLabel htmlFor={`${id}-${field.name}`}>{t(`setting.${field.name}`)}</FieldLabel>
                 {control(field)}
+                {field.name === "footerText" ? <FieldDescription>{t("setting.footerTextHelp")}</FieldDescription> : null}
                 {field.name === "allowedHeaders" ? <FieldDescription>{t("setting.allowedHeadersHelp")}</FieldDescription> : null}
                 {field.name === "retentionDays" ? <FieldDescription>{t("setting.retentionDaysHelp")}</FieldDescription> : null}
                 {field.name === "usageRetentionDays" ? <FieldDescription>{t("setting.usageRetentionDaysHelp")}</FieldDescription> : null}

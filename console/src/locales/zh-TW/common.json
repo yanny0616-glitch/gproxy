@@ -53,6 +53,7 @@
     "choose": "請選擇…",
     "invalidJson": "JSON 格式不正確，請檢查後重試。",
     "credentialSecretHint": "API Key 驗證可直接貼上單個金鑰，也可填寫 JSON；其他驗證方式請填寫 JSON。",
+    "playgroundSecretHint": "在 aistudio.google.com 登入後，用 Cookie-Editor 匯出 JSON 或 Header 並貼到這裡。整組 Cookie 作為一個憑證匯入。選擇其他已登入的 Google 帳號時，可使用 {\"cookies\": [...], \"auth_user\": \"1\"}。",
     "unset": "繼承",
     "required": "請填寫此必填項。",
     "supported": "是否支援",
@@ -162,7 +163,12 @@
     "replace": "文字替換",
     "set": "設定欄位",
     "disabled": "已停用",
-    "settled": "已結算"
+    "settled": "已結算",
+    "rateScope": {
+      "shared": "所有人共用",
+      "user": "每位使用者單獨計數",
+      "key": "每把金鑰單獨計數"
+    }
   },
   "fields": {
     "permissionEffect": "存取策略",
@@ -274,7 +280,8 @@
     "averageOutputTps": "平均輸出 TPS",
     "cacheHitRate": "快取命中率",
     "cacheCreationTokens": "快取寫入",
-    "uncachedInputTokens": "未快取輸入"
+    "uncachedInputTokens": "未快取輸入",
+    "scope": "計數方式"
   },
   "oauthConsent": {
     "authorizeTitle": "授權存取",

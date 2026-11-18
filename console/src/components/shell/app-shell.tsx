@@ -18,6 +18,7 @@ import { signOut } from "@/api/session"
 import { inShell } from "@/lib/transport"
 import { useConsoleContext } from "@/capability/session"
 import { sectionsFor, type NavItem, type NavSection } from "@/capability/navigation"
+import { InstanceFooter } from "@/components/instance-footer"
 import {
   DropdownMenu, DropdownMenuContent, DropdownMenuGroup, DropdownMenuItem, DropdownMenuLabel,
   DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuSeparator, DropdownMenuTrigger,
@@ -273,6 +274,7 @@ export function AppShell({ children }: { children: ReactNode }) {
         <main id="console-main" ref={mainRef} tabIndex={-1} aria-label={t("shell.mainContent")} className="scroll-mt-20 mx-auto w-full min-w-0 max-w-[1400px] px-3.5 pt-3 pb-[calc(4.75rem+env(safe-area-inset-bottom))] lg:px-8 lg:pt-7 lg:pb-10">
           {!context.scope && context.scopes.length ? <div className="mb-6 flex flex-col gap-2"><p>{t("management.chooseScope")}</p><Select onValueChange={value => { void context.switchScope?.(value).catch(error => toast.error(String(error))) }}><SelectTrigger aria-label={t("management.chooseScope")}><SelectValue placeholder={t("management.chooseScope")} /></SelectTrigger><SelectContent><SelectGroup>{context.scopes.map(scope => <SelectItem key={scope.selector} value={scope.selector}>{scope.name ?? t(`scope.${scope.kind}`)}</SelectItem>)}</SelectGroup></SelectContent></Select></div> : null}
           {children}
+          <InstanceFooter />
         </main>
       </div>
     </ResizableColumns>

@@ -12,6 +12,7 @@ import { useTranslation } from "react-i18next"
 import { signIn } from "@/api/session"
 import { SESSION_KEY } from "@/capability/session"
 import { ErrorNotice } from "@/components/state"
+import { InstanceFooter } from "@/components/instance-footer"
 import { Button } from "@/components/ui/button"
 import { Field, FieldLabel } from "@/components/ui/field"
 import { InputGroup, InputGroupAddon, InputGroupInput } from "@/components/ui/input-group"
@@ -83,6 +84,7 @@ export function SignInPage() {
         </div>
       </div>
       {info.data ? <p className="mt-6 text-xs text-muted-foreground">GPROXY v{info.data.version}</p> : null}
+      <InstanceFooter />
     </main>
   )
 }

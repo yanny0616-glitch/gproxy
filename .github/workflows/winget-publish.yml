@@ -59,6 +59,23 @@ jobs:
           name: winget-${{ matrix.edition }}-${{ inputs.version }}
           path: dist/winget/manifests/${{ matrix.edition }}
           if-no-files-found: ignore
+      - name: Validate and install the manifests with WinGet
+        if: ${{ hashFiles(format('dist/winget/manifests/{0}/*.yaml', matrix.edition)) != '' }}
+        env:
+          EDITION: ${{ matrix.edition }}
+        run: |
+          # The pull request checklist claims both checks, so they run here.
+          # The runner's in-box WinGet (1.11) predates the 1.28 manifest schema.
+          Install-Module Microsoft.WinGet.Client -RequiredVersion 1.29.380 -Force -Scope CurrentUser -Repository PSGallery
+          Repair-WinGetPackageManager -Version 1.29.380 -Force
+          winget --version
+          winget settings --enable LocalManifestFiles
+          if ($LASTEXITCODE -ne 0) { throw 'Could not enable local manifests.' }
+          $manifests = "dist/winget/manifests/$env:EDITION"
+          winget validate --manifest $manifests --disable-interactivity
+          if ($LASTEXITCODE -ne 0) { throw "winget validate failed: $LASTEXITCODE" }
+          winget install --manifest $manifests --accept-package-agreements --accept-source-agreements --disable-interactivity
+          if ($LASTEXITCODE -ne 0) { throw "winget install failed: $LASTEXITCODE" }
       - name: Submit pull request with Microsoft WinGet Create
         if: ${{ !inputs.dry_run && hashFiles(format('dist/winget/manifests/{0}/*.yaml', matrix.edition)) != '' }}
         env:
@@ -68,14 +85,71 @@ jobs:
           EDITION: ${{ matrix.edition }}
         run: |
           if (!$env:WINGET_CREATE_GITHUB_TOKEN) { throw 'Configure the WINGET_TOKEN repository secret.' }
-          Invoke-WebRequest https://github.com/microsoft/winget-create/releases/download/v1.12.13.0/wingetcreate.exe -OutFile "$env:RUNNER_TEMP/wingetcreate.exe"
-          # Pinned digest of the v1.12.13.0 asset: this step holds the publisher token.
+          $package = "LeenHawk.GPROXY.$env:EDITION"
+          $root = "manifests/l/LeenHawk/GPROXY/$env:EDITION"
+          # Every item but the issue link holds: the CLA is signed, a package keeps
+          # one open pull request with one manifest on the 1.28 schema, and the
+          # previous step validated and installed it.
+          function Complete-Checklist([int]$Number) {
+            $body = (gh api "repos/microsoft/winget-pkgs/pulls/$Number" --jq .body) -join "`n"
+            if ($LASTEXITCODE -ne 0) { throw "Could not read pull request $Number." }
+            $ticked = $body -replace '(?m)^- \[ \] (?!Linked to an issue)', '- [x] '
+            if ($ticked -cne $body) {
+              gh api -X PATCH "repos/microsoft/winget-pkgs/pulls/$Number" -f "body=$ticked" --silent
+              if ($LASTEXITCODE -ne 0) { throw "Could not update the checklist of pull request $Number." }
+            }
+          }
+          # A package keeps one pending pull request: move an open one to this
+          # version instead of opening another next to it.
+          $env:GH_TOKEN = $env:WINGET_CREATE_GITHUB_TOKEN
+          $user = gh api user | ConvertFrom-Json
+          if ($LASTEXITCODE -ne 0) { throw 'Could not identify the WINGET_TOKEN user.' }
+          $open = @(gh pr list --repo microsoft/winget-pkgs --author $user.login --state open --search "$package in:title" --json number,title,headRefName,headRepositoryOwner | ConvertFrom-Json |
+            Where-Object { $_.title -match "^(New package|New version): $([regex]::Escape($package)) version " -and $_.headRepositoryOwner.login -eq $user.login })
+          if ($LASTEXITCODE -ne 0) { throw 'Could not list open WinGet pull requests.' }
+          if ($open.Count -gt 1) { throw "More than one open WinGet pull request for ${package}: $($open.number -join ', ')" }
+          if ($open.Count -eq 1) {
+            $pr = $open[0]
+            # Only the version directories this pull request adds are replaced;
+            # versions already merged upstream stay on the branch.
+            $stale = @(gh api --paginate "repos/microsoft/winget-pkgs/pulls/$($pr.number)/files" --jq '.[].filename' |
+              Where-Object { $_.StartsWith("$root/", [StringComparison]::Ordinal) } | ForEach-Object { Split-Path $_ -Parent } | Sort-Object -Unique)
+            if ($LASTEXITCODE -ne 0) { throw "Could not list files of pull request $($pr.number)." }
+            $work = Join-Path $env:RUNNER_TEMP winget-pkgs
+            git clone --quiet --depth 1 --filter=blob:none --sparse --branch $pr.headRefName "https://x-access-token:$env:WINGET_CREATE_GITHUB_TOKEN@github.com/$($user.login)/winget-pkgs.git" $work
+            if ($LASTEXITCODE -ne 0) { throw "Could not clone $($pr.headRefName)." }
+            git -C $work sparse-checkout set $root
+            foreach ($directory in $stale) { git -C $work rm -r -q --ignore-unmatch -- $directory.Replace('\', '/') }
+            $target = Join-Path $work "$root/$env:VERSION"
+            New-Item -ItemType Directory -Force $target | Out-Null
+            Copy-Item "dist/winget/manifests/$env:EDITION/*.yaml" $target
+            git -C $work add -- $root
+            $kind = $pr.title.Split(':')[0]
+            $title = "${kind}: $package version $env:VERSION"
+            git -C $work -c user.name=$($user.login) -c user.email="$($user.id)+$($user.login)@users.noreply.github.com" commit -q -m $title
+            if ($LASTEXITCODE -ne 0) { throw 'Could not commit the updated manifests.' }
+            git -C $work push -q origin HEAD
+            if ($LASTEXITCODE -ne 0) { throw "Could not push $($pr.headRefName)." }
+            # REST, not `gh pr edit`: that also queries teams and needs read:org.
+            gh api -X PATCH "repos/microsoft/winget-pkgs/pulls/$($pr.number)" -f "title=$title" --silent
+            if ($LASTEXITCODE -ne 0) { throw "Could not retitle pull request $($pr.number)." }
+            Complete-Checklist $pr.number
+            Write-Host "Updated microsoft/winget-pkgs#$($pr.number) to $env:VERSION."
+            exit 0
+          }
+          Invoke-WebRequest https://github.com/microsoft/winget-create/releases/download/v1.28.1.0/wingetcreate.exe -OutFile "$env:RUNNER_TEMP/wingetcreate.exe"
+          # Pinned digest of the v1.28.1.0 asset: this step holds the publisher token.
           $tool = Get-Item "$env:RUNNER_TEMP/wingetcreate.exe"
-          if ((Get-FileHash $tool -Algorithm SHA256).Hash -ne '24042BD37915805615E6CF969AC57C6439124C3FE85823327F5F3FB24BD9FFEA') { throw 'wingetcreate.exe digest mismatch.' }
+          if ((Get-FileHash $tool -Algorithm SHA256).Hash -ne '63D980BA79E97042395BD6EB5992C2DB9E01E9E7A8A22958A95C288F27310413') { throw 'wingetcreate.exe digest mismatch.' }
           $signature = Get-AuthenticodeSignature $tool
           if ($signature.Status -ne 'Valid' -or $signature.SignerCertificate.Subject -notmatch 'O=Microsoft Corporation') { throw 'wingetcreate.exe is not Microsoft-signed.' }
           # winget-pkgs titles a package's first submission differently.
           gh api "repos/microsoft/winget-pkgs/contents/manifests/l/LeenHawk/GPROXY/$env:EDITION" --silent 2>$null
           $kind = if ($LASTEXITCODE -eq 0) { 'New version' } else { 'New package' }
-          & "$env:RUNNER_TEMP/wingetcreate.exe" submit --no-open --prtitle "${kind}: LeenHawk.GPROXY.$env:EDITION version $env:VERSION" "dist/winget/manifests/$env:EDITION"
-          if ($LASTEXITCODE -ne 0) { throw "WinGet Create failed: $LASTEXITCODE" }
+          $output = & "$env:RUNNER_TEMP/wingetcreate.exe" submit --no-open --prtitle "${kind}: LeenHawk.GPROXY.$env:EDITION version $env:VERSION" "dist/winget/manifests/$env:EDITION"
+          $exit = $LASTEXITCODE
+          $output | Out-Host
+          if ($exit -ne 0) { throw "WinGet Create failed: $exit" }
+          $created = [regex]::Match(($output -join "`n"), 'github\.com/microsoft/winget-pkgs/pull/(\d+)')
+          if (-not $created.Success) { throw 'WinGet Create did not report the pull request.' }
+          Complete-Checklist ([int]$created.Groups[1].Value)

@@ -190,12 +190,14 @@ impl<C> HostState<C> {
     /// rather than per request.
     pub fn new(app: Arc<App<C>>) -> Self {
         #[cfg(not(target_arch = "wasm32"))]
-        let console = Arc::new(
-            console::Console::from_config(&app.config().console).with_font_cache(
-                std::path::Path::new(app.config().data_dir.as_deref().unwrap_or("data"))
-                    .join("fonts"),
-            ),
-        );
+        let console = {
+            let data = std::path::Path::new(app.config().data_dir.as_deref().unwrap_or("data"));
+            Arc::new(
+                console::Console::from_config(&app.config().console)
+                    .with_font_cache(data.join("fonts"))
+                    .with_custom_bundle(data.join("console")),
+            )
+        };
         Self {
             app,
             #[cfg(not(target_arch = "wasm32"))]
@@ -534,8 +536,10 @@ pub(crate) fn document_system(api: &mut documentation::Api) {
         })),
     )["security"] = json!([]);
     api.route("get", "/info", "", None, vec![], Some(json!({
-        "type":"object", "required":["instanceName","version","hash","fontManagement"],
-        "properties":{"instanceName":{"type":"string"},"version":{"type":"string"},"hash":{"type":"string"},"fontManagement":{"type":"boolean"}}
+        "type":"object", "required":["instanceName","footerText","footerUrl","version","hash","fontManagement"],
+        "properties":{"instanceName":{"type":"string"},
+            "footerText":{"type":["string","null"]},"footerUrl":{"type":["string","null"]},
+            "version":{"type":"string"},"hash":{"type":"string"},"fontManagement":{"type":"boolean"}}
     })))["security"] = json!([]);
     for (path, media, schema) in [
         (
