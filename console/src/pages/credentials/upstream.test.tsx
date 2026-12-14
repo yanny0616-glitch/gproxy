@@ -8,7 +8,7 @@ import type { CredentialProviderDto } from "@/generated/app"
 import type { CredentialCycleDto, QuotaSnapshotDto } from "@/generated/sdk"
 
 vi.mock("@/api/credentials", () => ({ credentialQuota: vi.fn(), probeQuota: vi.fn(), quotaResetCredits: vi.fn(), resetUpstreamQuota: vi.fn() }))
-const provider: CredentialProviderDto = { displayName: null, id: "p", name: "Codex", channel: "codex", enabled: true, credentialKinds: ["oauth"], loginModes: [], capabilities: { refresh: true, quotaQuery: true, quotaReset: true, services: true, websocket: true, paidUsage: true } }
+const provider: CredentialProviderDto = { displayName: null, id: "p", name: "Codex", channel: "codex", enabled: true, credentialKinds: ["oauth"], loginModes: [], loginVariants: [], capabilities: { refresh: true, quotaQuery: true, quotaReset: true, services: true, websocket: true, paidUsage: true } }
 const snapshot: QuotaSnapshotDto = { observedAtMs: 1_790_330_400_000, entries: [
   { id: "codex_primary", sourceId: "codex_primary", label: null, kind: "window", breakdown: null, subject: "account", modelScope: "all", balance: null, allowance: { used: "96", limit: "100", remaining: "4", usedPercent: "96", unlimited: null, unit: "percent", periodStartMs: 1_789_807_204_000, periodEndMs: 1_790_412_004_000, resetBehavior: "periodic" } },
   { id: "codex_credits", sourceId: "codex_credits", label: "credits", kind: "balance", breakdown: null, subject: "account", modelScope: "all", allowance: null, balance: { remaining: "0", unit: "credits" } },
@@ -108,7 +108,7 @@ it("shows each window's cycle spend, estimate and recent cycles from saved cycle
   vi.mocked(probeQuota).mockRejectedValue(new Error("Offline"))
   const cycle = (id: string, windowId: string, extra: Partial<CredentialCycleDto>): CredentialCycleDto => ({
     id, credentialId: "c", windowId, dimensionId: windowId, scope: "all", startsAtMs: 1_790_300_000_000, endsAtMs: 1_790_318_000_000,
-    boundary: "observed", openedBy: "rollover", closedAtMs: null, costUsd: "0", sample: null, estimatedAllowanceUsd: null, ...extra,
+    boundary: "observed", openedBy: "rollover", closedAtMs: null, costUsd: "0", sample: null, estimatedAllowanceUsd: null, balance: null, ...extra,
   })
   vi.mocked(credentialQuota).mockResolvedValue({ blocks: [], cycles: [
     cycle("open-5h", "codex_primary", { costUsd: "2.5", estimatedAllowanceUsd: "5", sample: { usedPercent: "40", used: null, limit: null, costUsd: "2", atMs: 1_790_310_000_000 } }),

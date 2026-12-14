@@ -17,7 +17,7 @@ import { RefreshCw, Search } from "lucide-react"
 import type { TFunction } from "i18next"
 import { credentials } from "@/api/configuration"
 import { credentialDirectory, credentialQuota, probeQuota } from "@/api/credentials"
-import type { CredentialCycleDto, CredentialDto } from "@/generated/sdk"
+import type { CredentialCycleDto, CredentialDto, CycleBalanceDto } from "@/generated/sdk"
 import type { CredentialProviderDto } from "@/generated/app"
 import { ManagementDialog } from "@/components/management-dialog"
 import { Page, PageHeader } from "@/components/page"
@@ -28,7 +28,7 @@ import { Card, CardContent, CardFooter, CardHeader, CardTitle } from "@/componen
 import { InputGroup, InputGroupAddon, InputGroupInput } from "@/components/ui/input-group"
 import { Progress } from "@/components/ui/progress"
 import { Skeleton } from "@/components/ui/skeleton"
-import { formatCost, formatInstant, formatPercent } from "@/lib/format"
+import { formatCost, formatInstant, formatNumber, formatPercent } from "@/lib/format"
 import { cn } from "@/lib/utils"
 import { UpstreamQuota } from "./upstream"
 import { quotaWindowName } from "./upstream-label"
@@ -46,7 +46,15 @@ function windowTitle(cycle: CredentialCycleDto, t: TFunction) {
   if (cycle.windowId === "codex_credits") return t("limits.codexCredits")
   if (cycle.windowId.endsWith("_primary")) return t("limits.primaryQuota")
   if (cycle.windowId.endsWith("_secondary")) return t("limits.secondaryQuota")
-  return quotaWindowName(cycle.windowId, t)
+  const name = quotaWindowName(cycle.windowId, t, cycle.balance?.label)
+  return name === cycle.windowId ? cycle.balance?.label ?? name : name
+}
+
+/** A balance-reporting credential's remaining amount, in its own unit. */
+function balanceAmount(balance: CycleBalanceDto, language: string) {
+  if (balance.remaining == null) return "—"
+  if (balance.unit === "USD") return formatCost(balance.remaining, language)
+  return `${formatNumber(balance.remaining, language)}${balance.unit ? ` ${balance.unit}` : ""}`
 }
 
 const toneOf = (percent: number) => percent >= 100 ? "destructive" : percent >= 80 ? "warning" : "success"
@@ -181,7 +189,7 @@ function UsageCard({ row: { credential, provider }, onOpen }: { row: Row; onOpen
                     <div className="flex items-baseline justify-between gap-2 text-sm">
                       <span className="min-w-0 truncate" title={title}>{title}</span>
                       <span className={cn("shrink-0 font-medium tabular-nums", percent != null && percent >= 100 && "text-destructive")}>
-                        {percent != null ? formatPercent(percent / 100, i18n.language) : formatCost(cycle.costUsd, i18n.language)}
+                        {percent != null ? formatPercent(percent / 100, i18n.language) : cycle.balance ? balanceAmount(cycle.balance, i18n.language) : formatCost(cycle.costUsd, i18n.language)}
                       </span>
                     </div>
                     {percent != null ? <Progress className="h-2" tone={toneOf(percent)} value={Math.min(100, Math.max(0, percent))} aria-label={title} /> : null}

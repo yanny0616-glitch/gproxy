@@ -22,6 +22,7 @@ impl ImageMetadata {
             o::ImageOutputFormat::Jpeg => "image/jpeg",
             o::ImageOutputFormat::Webp => "image/webp",
             o::ImageOutputFormat::Gif => "image/gif",
+            o::ImageOutputFormat::Svg => "image/svg+xml",
         }
     }
 }
@@ -449,6 +450,9 @@ pub fn image_response_from_gemini(
             || part.tool_call.is_some()
             || part.tool_response.is_some()
             || part.video_metadata.is_some()
+            || part.document_metadata.is_some()
+            || part.spreadsheet_metadata.is_some()
+            || part.audio_metadata.is_some()
             || part.media_processing.is_some()
             || part.audio_transcription.is_some()
             || part.speech_metadata.is_some()

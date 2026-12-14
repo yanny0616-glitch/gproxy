@@ -44,6 +44,7 @@ exported!(
     ConfigKey,
     ConfigKeyKind,
     LoginMode,
+    LoginVariant,
     CatalogProviderDto,
     // catalog
     ApplyDefaultPricesReportDto,
@@ -139,6 +140,7 @@ exported!(
     CredentialLimitStatusDto,
     CredentialQuotaDto,
     CredentialUsageDto,
+    CycleBalanceDto,
     CycleSampleDto,
     QuotaAllowanceDto,
     QuotaBalanceDto,

@@ -7,8 +7,8 @@
 //!
 //! What the SDK owns, and a caller therefore never has to:
 //!
-//! - **PKCE.** The verifier is minted here, never sent, and only its S256
-//!   digest reaches the upstream.
+//! - **PKCE.** The verifier is minted here (`gproxy_upstream::login`), never
+//!   sent, and only its S256 digest reaches the upstream.
 //! - **CSRF state.** Minted here and compared here. A callback whose state does
 //!   not match the one this session was started with is refused and the session
 //!   is destroyed, so a replay cannot be retried into success.
@@ -26,15 +26,16 @@
 //! interval to wait before asking again. Nothing here sleeps or loops.
 
 mod persist;
-mod pkce;
 mod session;
 
 use std::sync::Arc;
 
-use gproxy_channel::channel::{AuthorizationCode, AuthorizationRequest, DevicePoll, LoginContext};
 use gproxy_core::ProviderData;
 use gproxy_seaorm::BatchConnectionTrait;
 use gproxy_store::entity::upstream::provider;
+use gproxy_upstream::{
+    AuthorizationCode, AuthorizationRequest, DevicePoll, LoginContext, LoginMode, UpstreamKind,
+};
 
 use crate::{
     SdkError, SdkResult,
@@ -81,12 +82,18 @@ impl<C: BatchConnectionTrait + Send + Sync + 'static> Login<'_, C> {
     /// will need.
     pub async fn authcode_start(&self, request: AuthCodeStart) -> SdkResult<AuthCodeStarted> {
         let provider = self.provider(&request.provider_id)?;
-        let Some(flow) = provider.channel.oauth_authorization_code() else {
+        let Some(flow) = provider.upstream().oauth_authorization_code() else {
             return Err(SdkError::Unsupported(
                 "this channel has no authorization code login",
             ));
         };
-        let pkce = pkce::pkce(flow.pkce_verifier_bytes())?;
+        let variant = checked_variant(
+            provider.upstream(),
+            request.variant.as_deref(),
+            LoginMode::AuthorizationCode,
+        )?;
+        let pkce = gproxy_upstream::login::pkce(flow.pkce_verifier_bytes())
+            .map_err(|_| SdkError::invalid("secure randomness is unavailable"))?;
         let state = crate::ids::random_id();
         let client = self.inner.core.provider_client(&provider.entity.id).await?;
         // An empty redirect leaves the choice to the channel, which is what a
@@ -98,6 +105,7 @@ impl<C: BatchConnectionTrait + Send + Sync + 'static> Login<'_, C> {
                 LoginContext {
                     provider: provider.view(),
                     client: client.as_ref(),
+                    variant: variant.as_deref(),
                 },
                 AuthorizationRequest {
                     redirect_uri: request.redirect_uri.as_deref().unwrap_or_default(),
@@ -117,6 +125,7 @@ impl<C: BatchConnectionTrait + Send + Sync + 'static> Login<'_, C> {
                 state,
                 redirect_uri: started.redirect_uri.clone(),
                 provider_state: started.provider_state,
+                variant,
                 label: request.label,
                 owner: request.owner,
             },
@@ -146,6 +155,7 @@ impl<C: BatchConnectionTrait + Send + Sync + 'static> Login<'_, C> {
             state: expected_state,
             redirect_uri,
             provider_state,
+            variant,
             label,
             owner,
         } = loaded
@@ -154,7 +164,12 @@ impl<C: BatchConnectionTrait + Send + Sync + 'static> Login<'_, C> {
                 "this login session is not an authorization code login",
             ));
         };
-        let (code, state) = authorization_code(&request)?;
+        let (code, state) = gproxy_upstream::login::authorization_code(
+            request.callback_url.as_deref(),
+            request.code.as_deref(),
+            request.state.as_deref(),
+        )
+        .map_err(|error| SdkError::invalid(error.0))?;
         if let Some(state) = state
             && state != expected_state
         {
@@ -165,7 +180,7 @@ impl<C: BatchConnectionTrait + Send + Sync + 'static> Login<'_, C> {
         }
         let provider = self.provider(&provider_id)?;
         expect_channel(&provider.entity, &channel)?;
-        let Some(flow) = provider.channel.oauth_authorization_code() else {
+        let Some(flow) = provider.upstream().oauth_authorization_code() else {
             return Err(SdkError::Unsupported(
                 "this channel has no authorization code login",
             ));
@@ -176,6 +191,7 @@ impl<C: BatchConnectionTrait + Send + Sync + 'static> Login<'_, C> {
                 LoginContext {
                     provider: provider.view(),
                     client: client.as_ref(),
+                    variant: variant.as_deref(),
                 },
                 AuthorizationCode {
                     code: &code,
@@ -191,24 +207,32 @@ impl<C: BatchConnectionTrait + Send + Sync + 'static> Login<'_, C> {
         // Only now: a refused exchange leaves the session usable, so a caller
         // that mistyped a code or hit a flaky upstream can simply try again.
         session::delete(&self.inner.cache, &session_id).await?;
-        self.created(&provider, persist::OAUTH, label, owner, acquired.into())
-            .await
+        let acquired = provider
+            .upstream()
+            .acquired_credential(variant.as_deref(), acquired);
+        self.created(&provider, label, owner, acquired).await
     }
 
     /// Begin a device login. What comes back is what to show the person; the
     /// authorization itself is parked for the poll.
     pub async fn device_start(&self, request: DeviceStart) -> SdkResult<DeviceStarted> {
         let provider = self.provider(&request.provider_id)?;
-        let Some(flow) = provider.channel.oauth_device_code() else {
+        let Some(flow) = provider.upstream().oauth_device_code() else {
             return Err(SdkError::Unsupported(
                 "this channel has no device code login",
             ));
         };
+        let variant = checked_variant(
+            provider.upstream(),
+            request.variant.as_deref(),
+            LoginMode::DeviceCode,
+        )?;
         let client = self.inner.core.provider_client(&provider.entity.id).await?;
         let authorization = flow
             .start(LoginContext {
                 provider: provider.view(),
                 client: client.as_ref(),
+                variant: variant.as_deref(),
             })
             .await?;
         let login_session_id = crate::ids::random_id();
@@ -229,6 +253,7 @@ impl<C: BatchConnectionTrait + Send + Sync + 'static> Login<'_, C> {
                 channel: provider.entity.channel.clone(),
                 interval_secs: authorization.interval_secs,
                 authorization,
+                variant,
                 label: request.label,
                 owner: request.owner,
             },
@@ -247,6 +272,7 @@ impl<C: BatchConnectionTrait + Send + Sync + 'static> Login<'_, C> {
             provider_id,
             channel,
             authorization,
+            variant,
             label,
             owner,
             interval_secs,
@@ -258,7 +284,7 @@ impl<C: BatchConnectionTrait + Send + Sync + 'static> Login<'_, C> {
         };
         let provider = self.provider(&provider_id)?;
         expect_channel(&provider.entity, &channel)?;
-        let Some(flow) = provider.channel.oauth_device_code() else {
+        let Some(flow) = provider.upstream().oauth_device_code() else {
             return Err(SdkError::Unsupported(
                 "this channel has no device code login",
             ));
@@ -269,6 +295,7 @@ impl<C: BatchConnectionTrait + Send + Sync + 'static> Login<'_, C> {
                 LoginContext {
                     provider: provider.view(),
                     client: client.as_ref(),
+                    variant: variant.as_deref(),
                 },
                 &authorization,
             )
@@ -286,6 +313,7 @@ impl<C: BatchConnectionTrait + Send + Sync + 'static> Login<'_, C> {
                         provider_id,
                         channel,
                         authorization,
+                        variant,
                         label,
                         owner,
                         interval_secs: raised,
@@ -299,9 +327,10 @@ impl<C: BatchConnectionTrait + Send + Sync + 'static> Login<'_, C> {
             }
             DevicePoll::Ready(credential) => {
                 session::delete(&self.inner.cache, login_session_id).await?;
-                let created = self
-                    .created(&provider, persist::OAUTH, label, owner, credential.into())
-                    .await?;
+                let acquired = provider
+                    .upstream()
+                    .acquired_credential(variant.as_deref(), credential);
+                let created = self.created(&provider, label, owner, acquired).await?;
                 Ok(DevicePollOutcome::Ready {
                     credential_id: created.credential_id,
                 })
@@ -322,16 +351,32 @@ impl<C: BatchConnectionTrait + Send + Sync + 'static> Login<'_, C> {
     async fn created(
         &self,
         provider: &ProviderData,
-        auth_kind: &str,
         label: Option<String>,
         owner: CredentialOwner,
-        acquired: gproxy_channel::channel::AcquiredCredential,
+        acquired: gproxy_upstream::AcquiredCredential,
     ) -> SdkResult<CredentialCreated> {
+        let auth_kind = acquired
+            .auth_kind
+            .clone()
+            .unwrap_or_else(|| persist::OAUTH.to_owned());
+        let accepted = match provider.channel() {
+            Some(channel) => channel.descriptor().credential_kinds,
+            None => provider.upstream().credential_kinds(),
+        };
+        if !accepted.contains(&auth_kind.as_str()) {
+            return Err(SdkError::invalid(format!(
+                "the login produced a credential type `{auth_kind}` this channel does not accept"
+            )));
+        }
         let credential_id = persist::credential(
             self.writer(),
             &provider.entity,
-            provider.channel.as_ref(),
-            auth_kind,
+            // A channel names its product; a tool server is known by its provider name.
+            match provider.channel() {
+                Some(channel) => channel.descriptor().display_name,
+                None => &provider.entity.name,
+            },
+            &auth_kind,
             label,
             owner,
             acquired,
@@ -350,6 +395,32 @@ impl<C: BatchConnectionTrait + Send + Sync + 'static> Login<'_, C> {
 /// That the provider still speaks the channel the login was started against. A
 /// provider re-pointed mid-login would otherwise have a code minted by one
 /// upstream exchanged against another.
+/// The variant a login request named, if the kind declares it for this flow.
+/// Blank counts as absent; anything else undeclared is refused rather than
+/// passed to a channel that would not know it.
+fn checked_variant(
+    kind: &dyn UpstreamKind,
+    requested: Option<&str>,
+    mode: LoginMode,
+) -> SdkResult<Option<String>> {
+    let Some(requested) = requested.map(str::trim).filter(|id| !id.is_empty()) else {
+        return Ok(None);
+    };
+    match kind
+        .login_variants()
+        .iter()
+        .find(|variant| variant.id == requested)
+    {
+        Some(variant) if variant.mode == mode => Ok(Some(variant.id.to_owned())),
+        Some(_) => Err(SdkError::invalid(format!(
+            "login variant `{requested}` belongs to another login flow"
+        ))),
+        None => Err(SdkError::invalid(format!(
+            "this channel has no login variant `{requested}`"
+        ))),
+    }
+}
+
 fn expect_channel(provider: &provider::Model, expected: &str) -> SdkResult<()> {
     if provider.channel != expected {
         return Err(SdkError::invalid(format!(
@@ -358,118 +429,4 @@ fn expect_channel(provider: &provider::Model, expected: &str) -> SdkResult<()> {
         )));
     }
     Ok(())
-}
-
-/// The authorization code and, when there is one, the state that must match.
-/// Exactly one of `callbackUrl` and `code` is accepted.
-fn authorization_code(request: &AuthCodeComplete) -> SdkResult<(String, Option<String>)> {
-    let callback_url = non_blank(request.callback_url.as_deref());
-    let code = non_blank(request.code.as_deref());
-    match (callback_url, code) {
-        (Some(url), None) => callback(url),
-        (None, Some(code)) => Ok((
-            code.to_owned(),
-            non_blank(request.state.as_deref()).map(str::to_owned),
-        )),
-        (Some(_), Some(_)) => Err(SdkError::invalid(
-            "provide either callbackUrl or code, not both",
-        )),
-        (None, None) => Err(SdkError::invalid(
-            "provide the callbackUrl or the authorization code",
-        )),
-    }
-}
-
-/// `code` and `state` out of a callback's query. A bare query string and a
-/// site-relative path are both accepted: a browser hands a console
-/// `location.search`, not an absolute URL.
-fn callback(url: &str) -> SdkResult<(String, Option<String>)> {
-    let malformed = || SdkError::invalid("the login callback is not a valid URL");
-    let base = url::Url::parse("http://callback.invalid/").expect("a constant URL parses");
-    let parsed = url::Url::options()
-        .base_url(Some(&base))
-        .parse(url)
-        .map_err(|_| malformed())?;
-    let mut code = None;
-    let mut state = None;
-    for (name, value) in parsed.query_pairs() {
-        match name.as_ref() {
-            "code" => code = non_blank(Some(value.as_ref())).map(str::to_owned),
-            "state" => state = non_blank(Some(value.as_ref())).map(str::to_owned),
-            _ => {}
-        }
-    }
-    let code = code.ok_or_else(|| SdkError::invalid("the login callback carries no code"))?;
-    if state.is_none() {
-        // Every session this crate starts has a state, so a callback without
-        // one cannot be the answer to it.
-        return Err(SdkError::invalid(
-            "the login callback carries no authorization state",
-        ));
-    }
-    Ok((code, state))
-}
-
-fn non_blank(value: Option<&str>) -> Option<&str> {
-    value.map(str::trim).filter(|value| !value.is_empty())
-}
-
-#[cfg(test)]
-mod tests {
-    use super::{authorization_code, callback};
-    use crate::dto::AuthCodeComplete;
-
-    fn request(
-        callback_url: Option<&str>,
-        code: Option<&str>,
-        state: Option<&str>,
-    ) -> AuthCodeComplete {
-        AuthCodeComplete {
-            login_session_id: "session".into(),
-            callback_url: callback_url.map(str::to_owned),
-            code: code.map(str::to_owned),
-            state: state.map(str::to_owned),
-        }
-    }
-
-    #[test]
-    fn a_callback_or_a_bare_code_but_not_both() {
-        assert_eq!(
-            authorization_code(&request(
-                Some("http://localhost/callback?code=from-callback&state=s1"),
-                None,
-                None
-            ))
-            .unwrap(),
-            ("from-callback".into(), Some("s1".into()))
-        );
-        assert_eq!(
-            authorization_code(&request(None, Some("  bare  "), Some("s1"))).unwrap(),
-            ("bare".into(), Some("s1".into()))
-        );
-        assert!(
-            authorization_code(&request(Some("http://x/?code=a&state=s"), Some("b"), None))
-                .is_err()
-        );
-        assert!(authorization_code(&request(None, None, Some("s1"))).is_err());
-    }
-
-    #[test]
-    fn a_bare_query_string_is_a_callback() {
-        assert_eq!(
-            callback("?code=a&state=s1").unwrap(),
-            ("a".into(), Some("s1".into()))
-        );
-        assert_eq!(
-            callback("/oauth/callback?state=s1&code=a").unwrap(),
-            ("a".into(), Some("s1".into()))
-        );
-    }
-
-    #[test]
-    fn a_callback_without_a_code_or_a_state_is_refused() {
-        assert!(callback("http://localhost/?state=s1").is_err());
-        assert!(callback("http://localhost/?code=a").is_err());
-        assert!(callback("http://localhost/?code=&state=s1").is_err());
-    }
 }

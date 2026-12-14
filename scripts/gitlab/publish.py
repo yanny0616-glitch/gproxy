@@ -228,14 +228,8 @@ class Cnb:
 def verify_packages():
     directory = Path("dist/release")
     matrix = json.loads(Path("scripts/release-targets.json").read_text())["include"]
-    expected = ["gproxy-edge.wasm", "gproxy-edge-cloudflare.zip", "gproxy-edge.provenance.json"]
+    expected = []
     if os.environ.get("GITHUB_ACTIONS") == "true":
-        for arch in ("x86_64", "aarch64"):
-            name = f"gproxy-serverless-linux-{arch}-musl"
-            expected += [name + ".zip", name + ".provenance.json"]
-            with zipfile.ZipFile(directory / (name + ".zip")) as archive:
-                if "gproxy-serverless" not in archive.namelist():
-                    raise ValueError(f"Missing serverless executable: {name}")
         for row in matrix:
             if not (name := row.get("headless_artifact")):
                 continue
@@ -254,18 +248,18 @@ def verify_packages():
         expected.extend(["gproxy-fdroid-universal.apk", "gproxy-google-play-universal.aab"])
     extensions = {"linux": ".deb", "macos": ".dmg", "windows": ".msix", "android": ".apk", "ohos": ".hap"}
     for row in matrix:
-        cli = row["artifact"]
-        if os.environ.get("GITHUB_ACTIONS") == "true" and row["target"].endswith("-linux-musl"):
-            expected.append(cli + ".apk")
-        expected += [cli + ".zip", cli + ".provenance.json"]
-        with zipfile.ZipFile(directory / (cli + ".zip")) as archive:
-            executable = "gproxy.exe" if row["os"] == "windows" else "gproxy"
-            if executable not in archive.namelist() or any("gproxy-desktop" in n for n in archive.namelist()):
-                raise ValueError(f"Wrong executable in CLI archive: {cli}")
-        # musl CLIs ship as Alpine APKs (checked above), not DEBs.
-        if row["os"] != "ohos" and not row["target"].endswith("-linux-musl"):
-            cli_extension = ".deb" if row["os"] == "android" else extensions[row["os"]]
-            expected.append(cli + cli_extension)
+        if cli := row.get("artifact"):
+            if os.environ.get("GITHUB_ACTIONS") == "true" and row["target"].endswith("-linux-musl"):
+                expected.append(cli + ".apk")
+            expected += [cli + ".zip", cli + ".provenance.json"]
+            with zipfile.ZipFile(directory / (cli + ".zip")) as archive:
+                executable = "gproxy.exe" if row["os"] == "windows" else "gproxy"
+                if executable not in archive.namelist() or any("gproxy-desktop" in n for n in archive.namelist()):
+                    raise ValueError(f"Wrong executable in CLI archive: {cli}")
+            # musl CLIs ship as Alpine APKs (checked above), not DEBs.
+            if not row["target"].endswith("-linux-musl"):
+                cli_extension = ".deb" if row["os"] == "android" else extensions[row["os"]]
+                expected.append(cli + cli_extension)
         if app := row.get("application_artifact"):
             # Alpine Applications use the GitHub Alpine build jobs; the optional
             # GitLab cross-build pipeline does not build these targets.
@@ -288,7 +282,7 @@ def verify_packages():
                 actual = hashlib.file_digest(stream, "sha256").hexdigest()
             if actual != expected_hash:
                 raise ValueError(f"Release checksum mismatch: {name}")
-    print("Complete CLI, Application and Edge artifact sets verified")
+    print("Complete CLI and Application artifact sets verified")
 
 
 def upload_assets(host, release, assets):
@@ -304,7 +298,7 @@ def upload_assets(host, release, assets):
 
 
 def release_assets(directory):
-    extensions = {".zip", ".deb", ".dmg", ".msix", ".apk", ".aab", ".hap", ".wasm"}
+    extensions = {".zip", ".deb", ".dmg", ".msix", ".apk", ".aab", ".hap"}
     assets = sorted(path for path in directory.iterdir()
                     if path.is_file() and path.suffix in extensions)
     checksums = directory / "SHA256SUMS"

@@ -49,6 +49,7 @@ macro_rules! exported {
 exported!(
     // the administrative scope and what it may reach
     CredentialProviderDto,
+    CredentialLoginVariantDto,
     CredentialOwnerOptionDto,
     AdminContextDto,
     AdminContextUserDto,
@@ -70,6 +71,14 @@ exported!(
     BatchPatch<Dummy>,
     ListQuery,
     Page<Dummy>,
+    // mcp
+    McpScopeDto,
+    McpScopePatch,
+    McpScopeWrite,
+    McpToolDto,
+    McpToolNatureDto,
+    McpToolNaturePatch,
+    McpToolNatureWrite,
     // members
     MemberPatch,
     MemberWrite,

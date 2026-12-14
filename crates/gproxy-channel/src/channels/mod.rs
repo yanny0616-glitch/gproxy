@@ -59,7 +59,9 @@ channels! {
     "glm" => glm, glm::Glm::API, glm::Glm::CODING;
     "minimax" => minimax, minimax::MiniMax;
     "devin" => devin, devin::Devin;
+    "factory" => factory, factory::Factory;
     "geminicli" => geminicli, geminicli::GeminiCli;
+    "google_ai_plan" => google_ai_plan, google_ai_plan::GoogleAiPlan;
     "grokbuild" => grokbuild, grokbuild::GrokBuild;
     "kimi" => kimi, kimi::Kimi;
     "kiro" => kiro, kiro::Kiro;
@@ -99,6 +101,7 @@ channels! {
     feature = "grokbuild",
     feature = "dashscope",
     feature = "deepseek",
+    feature = "factory",
     feature = "glm",
     feature = "minimax",
     feature = "kimi",
@@ -108,6 +111,7 @@ channels! {
     feature = "opencode",
     feature = "orcaterm",
     feature = "openrouter",
+    feature = "playground",
     feature = "vercel",
     feature = "volcengine",
     feature = "vertex",

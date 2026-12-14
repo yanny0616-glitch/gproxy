@@ -32,16 +32,15 @@ mod usage;
 
 /// The `ts-rs` declarations, and the check that the export list still covers
 /// every `pub use` below. Tests only, and only where a filesystem exists.
-#[cfg(all(test, feature = "ts", not(target_arch = "wasm32")))]
+#[cfg(all(test, feature = "ts"))]
 mod export;
 
 /// The channel catalogue, defined in `gproxy-channel` and re-exported here so
 /// that everything a management call returns is one import and one TypeScript
 /// export away. `manage().catalog().channels()` answers with these, and a
 /// console renders a provider form from them.
-pub use gproxy_channel::{
-    ChannelCapabilities, ChannelDescriptor, ConfigKey, ConfigKeyKind, LoginMode,
-};
+pub use gproxy_channel::{ChannelCapabilities, ChannelDescriptor};
+pub use gproxy_upstream::{ConfigKey, ConfigKeyKind, LoginMode, LoginVariant};
 
 pub use catalog::{
     ApplyDefaultPricesReportDto, ApplyDefaultPricesRequest, ApplyRulePreset, CatalogProviderDto,
@@ -79,11 +78,11 @@ pub use pricing::{
 pub use profiles::{ConnectionProfileDto, ConnectionProfilePatch, ConnectionProfileWrite};
 pub use quota::{
     BudgetStatusDto, CountedWindowDto, CredentialBlockDto, CredentialCycleDto,
-    CredentialLimitStatusDto, CredentialQuotaDto, CredentialUsageDto, CycleSampleDto,
-    QuotaAllowanceDto, QuotaBalanceDto, QuotaBreakdownRowDto, QuotaDto, QuotaEntryDto,
-    QuotaObservationDto, QuotaObservationQuery, QuotaPatch, QuotaProbeDto, QuotaResetCreditsDto,
-    QuotaResetDto, QuotaResetOptionDto, QuotaResetWrite, QuotaSettlementDto, QuotaSnapshotDto,
-    QuotaWindowDto, QuotaWindowQuery, QuotaWrite,
+    CredentialLimitStatusDto, CredentialQuotaDto, CredentialUsageDto, CycleBalanceDto,
+    CycleSampleDto, QuotaAllowanceDto, QuotaBalanceDto, QuotaBreakdownRowDto, QuotaDto,
+    QuotaEntryDto, QuotaObservationDto, QuotaObservationQuery, QuotaPatch, QuotaProbeDto,
+    QuotaResetCreditsDto, QuotaResetDto, QuotaResetOptionDto, QuotaResetWrite, QuotaSettlementDto,
+    QuotaSnapshotDto, QuotaWindowDto, QuotaWindowQuery, QuotaWrite,
 };
 pub use rewrite::{
     ProviderRuleSetDto, ProviderRuleSetPatch, ProviderRuleSetWrite, RewriteRuleDto,

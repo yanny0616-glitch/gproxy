@@ -8,6 +8,14 @@ pub(super) fn claude_to_openai(
     out: &mut o::CountTokensRequestBody,
     report: &mut Report,
 ) -> Result<(), TransformError> {
+    for (present, field) in [
+        (input.billing_policy.is_some(), "billing_policy"),
+        (input.compaction.is_some(), "compaction"),
+    ] {
+        if present {
+            report.omitted(field, "field has no target representation");
+        }
+    }
     if input
         .context_management
         .as_ref()
@@ -98,6 +106,9 @@ pub(super) fn openai_to_claude(
     out: &mut c::CountTokensRequestBody,
     report: &mut Report,
 ) -> Result<(), TransformError> {
+    if input.access_programs.is_some() {
+        report.omitted("access_programs", "field has no target representation");
+    }
     if let Some(config) = input.reasoning.as_ref().and_then(Option::as_ref)
         && let Some(effort) = config.effort.flatten()
     {
@@ -107,7 +118,9 @@ pub(super) fn openai_to_claude(
                     c::ThinkingDisabled::builder().build(),
                 ))
             }
-            o::ReasoningEffort::Minimal | o::ReasoningEffort::Numeric(_) => {
+            o::ReasoningEffort::Minimal
+            | o::ReasoningEffort::Numeric(_)
+            | o::ReasoningEffort::Disabled => {
                 report.omitted("effort", "target has no matching effort");
             }
             o::ReasoningEffort::Low
@@ -124,7 +137,8 @@ pub(super) fn openai_to_claude(
                     // The enclosing arm includes only named Claude effort levels.
                     o::ReasoningEffort::None
                     | o::ReasoningEffort::Minimal
-                    | o::ReasoningEffort::Numeric(_) => unreachable!(),
+                    | o::ReasoningEffort::Numeric(_)
+                    | o::ReasoningEffort::Disabled => unreachable!(),
                 };
                 out.thinking = Some(c::ThinkingConfig::Adaptive(
                     c::ThinkingAdaptive::builder().build(),
@@ -144,7 +158,10 @@ pub(super) fn openai_to_claude(
                     report.omitted("text.format", "target has no matching format");
                 }
                 o::TextFormat::JsonSchema(schema) => {
-                    out.output_format = Some(
+                    let config = out
+                        .output_config
+                        .get_or_insert_with(|| c::OutputConfig::builder().build());
+                    config.format = Some(
                         c::JsonOutputFormat::builder(
                             c::JsonOutputFormatType::JsonSchema,
                             serde_json::Value::Object(schema.schema.clone()),
@@ -179,6 +196,7 @@ pub(super) fn gemini_to_openai(
             Some(g::ThinkingLevel::Low) => Some(o::ReasoningEffort::Low),
             Some(g::ThinkingLevel::Medium) => Some(o::ReasoningEffort::Medium),
             Some(g::ThinkingLevel::High) => Some(o::ReasoningEffort::High),
+            Some(g::ThinkingLevel::Xhigh) => Some(o::ReasoningEffort::Xhigh),
             _ if thinking.thinking_budget == Some(0) => Some(o::ReasoningEffort::None),
             _ => None,
         };
@@ -242,6 +260,9 @@ pub(super) fn openai_to_gemini(
     input: &o::CountTokensRequestBody,
     report: &mut Report,
 ) -> Result<Option<g::GenerationConfig>, TransformError> {
+    if input.access_programs.is_some() {
+        report.omitted("access_programs", "field has no target representation");
+    }
     if input.parallel_tool_calls.flatten() == Some(false) {
         report.omitted("parallel_tool_calls", "field has no target representation");
     }
@@ -259,9 +280,10 @@ pub(super) fn openai_to_gemini(
             o::ReasoningEffort::Low => thinking.thinking_level = Some(g::ThinkingLevel::Low),
             o::ReasoningEffort::Medium => thinking.thinking_level = Some(g::ThinkingLevel::Medium),
             o::ReasoningEffort::High => thinking.thinking_level = Some(g::ThinkingLevel::High),
-            o::ReasoningEffort::Xhigh
-            | o::ReasoningEffort::Max
-            | o::ReasoningEffort::Numeric(_) => {
+            o::ReasoningEffort::Xhigh => thinking.thinking_level = Some(g::ThinkingLevel::Xhigh),
+            o::ReasoningEffort::Max
+            | o::ReasoningEffort::Numeric(_)
+            | o::ReasoningEffort::Disabled => {
                 report.omitted("reasoning.effort", "target has no matching effort");
             }
         }

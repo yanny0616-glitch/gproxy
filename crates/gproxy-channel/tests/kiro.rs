@@ -4,18 +4,20 @@
 mod support;
 
 use futures_util::StreamExt as _;
+use gproxy_channel::OutboundClient;
 use gproxy_channel::channel::{
-    AcquiredCredential, AuthorizationCode, AuthorizationRequest, BaseChannel, ChannelError,
-    CredentialContext, CredentialRefresh, CredentialView, DevicePoll, LoginContext, NoState,
-    OAuthAuthorizationCode, OAuthDeviceCode, OperationContext, PrepareContext, ProviderView,
-    QuotaQuery, QuotaValue,
+    BaseChannel, OperationContext, PrepareContext, QuotaQuery, QuotaValue,
 };
 use gproxy_channel::channels::kiro::{AGENTIC_REQUEST_DIMENSION, Kiro};
-use gproxy_channel::{LoginMode, OutboundClient};
 use gproxy_protocol::{
     Dialect, HttpBody, Operation, OperationKey, WireRequest, WireResponse,
     capability::{CapabilityError, CapabilityFuture},
     connection::Bytes,
+};
+use gproxy_upstream::{
+    AcquiredCredential, AuthorizationCode, AuthorizationRequest, CredentialContext,
+    CredentialRefresh, CredentialView, DevicePoll, LoginContext, LoginMode, NoState,
+    OAuthAuthorizationCode, OAuthDeviceCode, ProviderView, UpstreamError, UpstreamKind,
 };
 use http::{HeaderMap, HeaderValue, Method, StatusCode};
 use serde_json::{Value, json};
@@ -139,7 +141,7 @@ fn prepare(
     metadata: &Value,
     operation: Operation,
     request: WireRequest<HttpBody>,
-) -> Result<http::Request<HttpBody>, ChannelError> {
+) -> Result<http::Request<HttpBody>, UpstreamError> {
     Kiro.prepare(PrepareContext {
         provider: provider(config, base_url),
         credential: credential(secret, metadata),
@@ -203,7 +205,14 @@ fn a_generation_is_a_smithy_call_carrying_the_conversation_envelope() {
             .starts_with("aws-sdk-rust/"),
         "the runtime plane's own SDK banner"
     );
-    assert_eq!(headers["user-agent"], headers["x-amz-user-agent"]);
+    assert!(
+        headers["x-amz-user-agent"]
+            .to_str()
+            .unwrap()
+            .contains(" m/F "),
+        "the SDK's business metrics ride on x-amz-user-agent"
+    );
+    assert_eq!(headers["x-amzn-kiro-attempt"], "1;max=3");
     assert_eq!(
         headers["amz-sdk-invocation-id"].to_str().unwrap().len(),
         36,
@@ -270,7 +279,7 @@ fn a_region_moves_both_planes_and_a_base_url_replaces_the_runtime_one() {
     );
     assert_eq!(
         catalogue.headers()["x-amz-target"],
-        "AmazonCodeWhispererService.ListAvailableModels"
+        "KiroControlPlaneBearerService.ListAvailableModels"
     );
 
     let proxied = prepare(
@@ -335,7 +344,7 @@ fn a_credential_without_an_access_token_is_refused_and_so_is_a_catalogue_without
             Operation::StreamGenerateContent,
             request(HeaderMap::new(), "/v1/responses", responses_body()),
         ),
-        Err(ChannelError::InvalidCredential)
+        Err(UpstreamError::InvalidCredential)
     ));
     assert!(matches!(
         prepare(
@@ -346,7 +355,7 @@ fn a_credential_without_an_access_token_is_refused_and_so_is_a_catalogue_without
             Operation::ListModels,
             request(HeaderMap::new(), "/v1/models", json!({})),
         ),
-        Err(ChannelError::InvalidCredential)
+        Err(UpstreamError::InvalidCredential)
     ));
     // A provider-level profile stands in for a credential that has none.
     assert!(
@@ -389,7 +398,7 @@ fn the_declared_dialect_is_responses_and_nothing_else_is_prepared() {
             Operation::CountTokens,
             request(HeaderMap::new(), "/v1/responses", json!({})),
         ),
-        Err(ChannelError::UnsupportedOperation(_))
+        Err(UpstreamError::UnsupportedOperation(_))
     ));
 }
 
@@ -725,6 +734,7 @@ async fn the_device_login_opens_the_desktop_flow_and_polls_it_to_a_credential() 
         .start(LoginContext {
             provider: provider(&config, None),
             client: start_client.as_ref(),
+            variant: None,
         })
         .await
         .expect("a device authorization");
@@ -752,6 +762,7 @@ async fn the_device_login_opens_the_desktop_flow_and_polls_it_to_a_credential() 
             LoginContext {
                 provider: provider(&config, None),
                 client: pending.as_ref(),
+                variant: None,
             },
             &started,
         )
@@ -770,6 +781,7 @@ async fn the_device_login_opens_the_desktop_flow_and_polls_it_to_a_credential() 
             LoginContext {
                 provider: provider(&config, None),
                 client: granted.as_ref(),
+                variant: None,
             },
             &started,
         )
@@ -798,9 +810,10 @@ async fn a_device_authorization_with_nothing_to_open_is_not_one() {
         Kiro.start(LoginContext {
             provider: provider(&config, None),
             client: client.as_ref(),
+            variant: None,
         })
         .await,
-        Err(ChannelError::InvalidResponse(_))
+        Err(UpstreamError::InvalidResponse(_))
     ));
 }
 
@@ -856,7 +869,7 @@ async fn the_desktop_refresh_rotates_and_a_named_refusal_is_definitive() {
             },
         )
         .await,
-        Err(ChannelError::RefreshRejected(_))
+        Err(UpstreamError::RefreshRejected(_))
     ));
 
     let transient = ScriptClient::new(vec![raw_reply(StatusCode::BAD_GATEWAY, "down")]);
@@ -871,7 +884,7 @@ async fn the_desktop_refresh_rotates_and_a_named_refusal_is_definitive() {
                 },
             )
             .await,
-            Err(ChannelError::UpstreamResponse { .. })
+            Err(UpstreamError::UpstreamResponse { .. })
         ),
         "a gateway failure is not a dead credential"
     );
@@ -911,6 +924,7 @@ fn login<'a>(config: &'a Value, client: &'a ScriptClient) -> LoginContext<'a> {
     LoginContext {
         provider: provider(config, None),
         client,
+        variant: None,
     }
 }
 
@@ -1148,7 +1162,7 @@ async fn a_quota_probe_without_a_profile_is_an_invalid_credential() {
             client: client.as_ref(),
         })
         .await,
-        Err(ChannelError::InvalidCredential)
+        Err(UpstreamError::InvalidCredential)
     ));
 }
 
@@ -1179,5 +1193,10 @@ fn the_descriptor_names_both_ways_in_and_the_keys_a_form_needs() {
 
 #[test]
 fn the_kiro_fingerprint_is_opt_in() {
-    assert!(Kiro.default_connection().is_none());
+    let connection = Kiro.default_connection().expect("a default client");
+    assert!(
+        connection.emulation.is_none(),
+        "the TLS preset stays opt-in"
+    );
+    assert!(connection.gzip && !connection.brotli && !connection.zstd && !connection.deflate);
 }

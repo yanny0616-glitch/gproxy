@@ -4,6 +4,7 @@ import { useTranslation } from "react-i18next"
 import { toast } from "sonner"
 import { credentials } from "@/api/configuration"
 import * as actions from "@/api/credentials"
+import { MCP_CHANNEL } from "@/api/mcp"
 import type { CredentialDto } from "@/generated/sdk"
 import type { CredentialProviderDto } from "@/generated/app"
 import { ConfirmButton } from "@/components/confirm"
@@ -58,7 +59,7 @@ export function CredentialDetails({ credential, provider, initialTab = "basic", 
   return <ManagementDialog className="sm:max-w-3xl" title={current.label ?? id} titleAside={<Badge variant="secondary">{provider.displayName ?? provider.name}</Badge>} onClose={onClose} busy={busy}>
     {action.error ? <ErrorNotice error={action.error} /> : null}
     <QueryState isPending={row.isPending} error={row.error}>
-      <Tabs value={tab} onValueChange={value => setTab(value as typeof tab)}><TabsList variant="line" className="max-w-full"><TabsTrigger value="basic" disabled={busy}>{t("limits.basic")}</TabsTrigger><TabsTrigger value="limits" disabled={busy}>{t("limits.local")}</TabsTrigger></TabsList>
+      <Tabs value={tab} onValueChange={value => setTab(value as typeof tab)}><TabsList variant="line" className="max-w-full" hidden={provider.channel === MCP_CHANNEL}><TabsTrigger value="basic" disabled={busy}>{t("limits.basic")}</TabsTrigger><TabsTrigger value="limits" disabled={busy}>{t("limits.local")}</TabsTrigger></TabsList>
         <TabsContent value="basic" forceMount hidden={tab !== "basic"} className="flex flex-col gap-5 pt-4 data-[state=inactive]:hidden">
           {/* What this credential is right now, before anything editable: its
               health, and when its tokens run out. The two status verbs live

@@ -16,7 +16,7 @@
 
 use http::{HeaderMap, HeaderName, HeaderValue, header};
 
-use crate::channel::ChannelError;
+use gproxy_upstream::UpstreamError;
 
 /// The origin every call in this channel goes to. A live capture of the real
 /// teams CLI sends `GetChatMessage` here rather than to an account-specific
@@ -35,13 +35,12 @@ pub const USER_STATUS_PATH: &str = "/exa.seat_management_pb.SeatManagementServic
 /// module documentation for why the credential carries the JWT instead.
 pub const USER_JWT_PATH: &str = "/exa.auth_pb.AuthService/GetUserJwt";
 
-/// `application/connect+proto`, `connect-protocol-version: 1`,
-/// `connect-accept-encoding: gzip`, `user-agent: connect-es/2.0.0`
-/// (`devin-connect.js` file header and `connect.js::connectHeaders`).
+/// `application/connect+proto` and `connect-protocol-version: 1`. Devin CLI
+/// 3000.15.14 sends no `user-agent` and no `connect-accept-encoding`
+/// (captured 2026-11-28); the reference's `connect-es/2.0.0` banner was its
+/// own JavaScript client's, not the CLI's.
 pub const PROTO_CONTENT_TYPE: &str = "application/connect+proto";
 pub const PROTOCOL_VERSION: &str = "1";
-pub const ACCEPT_ENCODING: &str = "gzip";
-pub const USER_AGENT: &str = "connect-es/2.0.0";
 
 /// Ceiling on one frame, for both its advertised length and the size it may
 /// inflate to. The reference bounds both at the same value for the same
@@ -98,7 +97,7 @@ impl FrameReader {
     }
 
     /// Every frame that is complete after adding `chunk`.
-    pub fn push(&mut self, chunk: &[u8]) -> Result<Vec<Frame>, ChannelError> {
+    pub fn push(&mut self, chunk: &[u8]) -> Result<Vec<Frame>, UpstreamError> {
         self.buffer.extend_from_slice(chunk);
         let mut frames = Vec::new();
         let mut consumed = 0_usize;
@@ -143,7 +142,7 @@ impl FrameReader {
 /// implements deflate but not this framing, so the header walk is here; the
 /// CRC is not checked (the length check below already catches a truncated
 /// member, and a corrupt one fails to inflate).
-fn inflate_gzip(bytes: &[u8]) -> Result<Vec<u8>, ChannelError> {
+fn inflate_gzip(bytes: &[u8]) -> Result<Vec<u8>, UpstreamError> {
     if bytes.len() < 18 || bytes[0] != 0x1f || bytes[1] != 0x8b {
         return Err(invalid(
             "Connect frame claims gzip but carries no gzip member",
@@ -189,17 +188,17 @@ fn inflate_gzip(bytes: &[u8]) -> Result<Vec<u8>, ChannelError> {
 /// single token is rejected upstream with `permission_denied`
 /// (`devin-connect.js` file header §1, and the `authHeader` line on the
 /// streaming path). The copy inside `ClientMetadata` stays single.
-pub fn authorization(token: &str) -> Result<HeaderValue, ChannelError> {
+pub fn authorization(token: &str) -> Result<HeaderValue, UpstreamError> {
     let token = token.trim();
     if token.is_empty() {
-        return Err(ChannelError::InvalidCredential);
+        return Err(UpstreamError::InvalidCredential);
     }
     HeaderValue::from_str(&format!("Basic {token}-{token}"))
-        .map_err(|_| ChannelError::InvalidCredential)
+        .map_err(|_| UpstreamError::InvalidCredential)
 }
 
 /// Headers for a Connect call carrying protobuf.
-pub fn proto_headers(token: &str) -> Result<HeaderMap, ChannelError> {
+pub fn proto_headers(token: &str) -> Result<HeaderMap, UpstreamError> {
     let mut headers = HeaderMap::new();
     headers.insert(
         header::CONTENT_TYPE,
@@ -209,6 +208,20 @@ pub fn proto_headers(token: &str) -> Result<HeaderMap, ChannelError> {
     common_headers(&mut headers);
     headers.insert(header::AUTHORIZATION, authorization(token)?);
     Ok(headers)
+}
+
+/// The `sentry-trace` the CLI puts on the chat call: a fresh trace id and span
+/// id, unsampled (`<32 hex>-<16 hex>-0`).
+pub fn sentry_trace() -> Result<HeaderValue, UpstreamError> {
+    let mut bytes = [0_u8; 24];
+    getrandom::fill(&mut bytes).map_err(|error| {
+        UpstreamError::Host(format!(
+            "operating-system randomness is unavailable: {error}"
+        ))
+    })?;
+    let hex: String = bytes.iter().map(|byte| format!("{byte:02x}")).collect();
+    HeaderValue::from_str(&format!("{}-{}-0", &hex[..32], &hex[32..]))
+        .map_err(|error| UpstreamError::Host(error.to_string()))
 }
 
 /// Headers for a Connect call carrying JSON. Connect's JSON codec is what the
@@ -230,11 +243,6 @@ fn common_headers(headers: &mut HeaderMap) {
         HeaderName::from_static("connect-protocol-version"),
         HeaderValue::from_static(PROTOCOL_VERSION),
     );
-    headers.insert(
-        HeaderName::from_static("connect-accept-encoding"),
-        HeaderValue::from_static(ACCEPT_ENCODING),
-    );
-    headers.insert(header::USER_AGENT, HeaderValue::from_static(USER_AGENT));
 }
 
 /// The Connect code and message a failed trailer carries.
@@ -265,6 +273,6 @@ pub fn trailer_error(payload: &[u8]) -> Option<TrailerError> {
     })
 }
 
-fn invalid(detail: impl Into<String>) -> ChannelError {
-    ChannelError::InvalidResponse(detail.into())
+fn invalid(detail: impl Into<String>) -> UpstreamError {
+    UpstreamError::InvalidResponse(detail.into())
 }

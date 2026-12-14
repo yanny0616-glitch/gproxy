@@ -1,4 +1,4 @@
-use crate::channel::{ChannelError, ProviderView};
+use gproxy_upstream::{ProviderView, UpstreamError};
 use serde::Deserialize;
 
 pub const DEFAULT_BASE_URL: &str = "https://alkalimakersuite-pa.clients6.google.com";
@@ -8,33 +8,21 @@ pub(super) const RPC_PATH: &str =
 #[derive(Debug, Deserialize)]
 #[serde(default)]
 pub struct PlaygroundConfig {
-    pub proof_server_url: String,
     pub timezone: String,
 }
 
 impl Default for PlaygroundConfig {
     fn default() -> Self {
         Self {
-            proof_server_url: String::new(),
             timezone: "UTC".into(),
         }
     }
 }
 
 impl PlaygroundConfig {
-    pub(super) fn parse(provider: ProviderView<'_>) -> Result<Self, ChannelError> {
+    pub(super) fn parse(provider: ProviderView<'_>) -> Result<Self, UpstreamError> {
         serde_json::from_value(provider.config.clone())
-            .map_err(|_| ChannelError::InvalidConfig("invalid Playground configuration".into()))
-    }
-
-    pub(super) fn proof_url(&self) -> Result<String, ChannelError> {
-        let base = self.proof_server_url.trim().trim_end_matches('/');
-        if !(base.starts_with("http://") || base.starts_with("https://")) {
-            return Err(ChannelError::InvalidConfig(
-                "Playground requires your own proof_server_url".into(),
-            ));
-        }
-        Ok(format!("{base}/v1/proof/mint"))
+            .map_err(|_| UpstreamError::InvalidConfig("invalid Playground configuration".into()))
     }
 }
 

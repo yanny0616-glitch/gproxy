@@ -89,14 +89,7 @@ impl<'a, C> Catalog<'a, C> {
     /// `Gproxy::channels()`; it is here too because a management UI reaches
     /// for one catalogue accessor rather than two.
     pub fn channels(&self) -> Vec<ChannelDescriptor> {
-        let registry = self.writer.core().channels();
-        let mut out: Vec<ChannelDescriptor> = registry
-            .ids()
-            .filter_map(|id| registry.get(id))
-            .map(|channel| channel.descriptor())
-            .collect();
-        out.sort_by_key(|descriptor| descriptor.id);
-        out
+        crate::handle::descriptors(self.writer.core())
     }
 
     /// The bundled model catalog: names, context windows and default prices
@@ -543,20 +536,29 @@ fn tls_presets() -> Vec<TlsPresetDto> {
         TlsPresetDto {
             id: "antigravity".to_owned(),
             label: "Antigravity".to_owned(),
-            // The Code Assist transport captured from CLI 1.5.10 / hub 2.32.2
-            // on 2026-11-17: no GREASE, TLS 1.2 floor, Go's cipher order with
+            // The Code Assist transport captured from CLI 1.5.12 / hub 2.33.0
+            // on 2026-11-19: no GREASE, TLS 1.2 floor, Go's cipher order with
             // the TLS 1.3 suites last, and the captured extension order.
             // BoringSSL cannot send the captured SecP256r1MLKEM768 and
             // SecP384r1MLKEM1024 groups or the signature_algorithms_cert
             // extension, so this is the supported subset, not an exact copy.
             // `newCloudCodeTransport` now disables HTTP/2 and strips `h2`
             // from ALPN; telemetry still uses Go's separate HTTP/2 transport.
+            // CLI 1.5.18 (hub 2.35.2) and 1.5.20 (hub 2.36.0) have the same
+            // transport code; only the user agent changed. CLI 1.5.30 (hub
+            // 2.40.0, changelist 1042669935; captured offline 2026-12-12) is
+            // built with a newer Go toolchain: it adds a GREASE
+            // encrypted_client_hello extension after
+            // signed_certificate_timestamp, drops signature_algorithms_cert,
+            // prefers P-384 and P-521 to X25519 and P-256 among the classical
+            // groups, and sends key shares for X25519MLKEM768 and P-384.
             emulation: json!({
                 "kind": "custom",
                 "alpn": ["http1"],
                 "min_tls": "tls12",
                 "max_tls": "tls13",
                 "grease": false,
+                "ech_grease": true,
                 "cipher_list": concat!(
                     "ECDHE-ECDSA-AES128-GCM-SHA256:ECDHE-RSA-AES128-GCM-SHA256:",
                     "ECDHE-ECDSA-AES256-GCM-SHA384:ECDHE-RSA-AES256-GCM-SHA384:",
@@ -565,7 +567,7 @@ fn tls_presets() -> Vec<TlsPresetDto> {
                     "ECDHE-ECDSA-AES256-SHA:ECDHE-RSA-AES256-SHA:",
                     "TLS_AES_128_GCM_SHA256:TLS_AES_256_GCM_SHA384:TLS_CHACHA20_POLY1305_SHA256"
                 ),
-                "curves_list": "X25519MLKEM768:X25519:P-256:P-384:P-521",
+                "curves_list": "X25519MLKEM768:P-384:P-521:X25519:P-256",
                 "sigalgs_list": concat!(
                     "mldsa44:mldsa65:mldsa87:",
                     "rsa_pss_rsae_sha256:ecdsa_secp256r1_sha256:ed25519:",
@@ -574,42 +576,51 @@ fn tls_presets() -> Vec<TlsPresetDto> {
                     "ecdsa_secp521r1_sha512"
                 ),
                 "preserve_tls13_cipher_list": true,
-                "extension_permutation": [0, 11, 65281, 23, 18, 5, 10, 13, 16, 43, 51],
+                "extension_permutation": [0, 11, 65281, 23, 18, 65037, 5, 10, 13, 16, 43, 51],
                 "ocsp_stapling": true,
                 "signed_cert_timestamps": true,
                 "session_ticket": false,
                 "psk_dhe_ke": false,
                 "headers": [[
                     "user-agent",
-                    "antigravity/hub/2.32.2 (aidev_client; os_type=linux; arch=amd64; cl=1023297289)"
+                    "antigravity/hub/2.40.0 (aidev_client; os_type=linux; arch=amd64; cl=1042669935)"
                 ]],
             }),
         },
-        // The Rust AWS SDK over rustls: TLS 1.2 floor, TLS 1.3 suites first,
-        // no GREASE and no ALPN offer of its own.
+        // kiro-cli 3.7.0 (captured 2026-11-28): reqwest over rustls 0.23 with
+        // aws-lc-rs. TLS 1.2 floor, TLS 1.3 suites first, no GREASE, no ALPN
+        // extension, X25519MLKEM768 and X25519 key shares, OCSP and session
+        // tickets offered. rustls shuffles its extension order per
+        // connection, so no order is pinned; it signals renegotiation with
+        // the SCSV where BoringSSL sends the extension.
         cli(
             "kiro",
             "Kiro CLI",
             json!({
                 "kind": "custom",
-                "alpn": [],
+                "disable_alpn": true,
                 "min_tls": "tls12",
                 "max_tls": "tls13",
                 "grease": false,
-                "preserve_tls13_cipher_list": false,
+                "preserve_tls13_cipher_list": true,
                 "cipher_list": concat!(
                     "TLS_AES_256_GCM_SHA384:TLS_AES_128_GCM_SHA256:TLS_CHACHA20_POLY1305_SHA256:",
                     "ECDHE-ECDSA-AES256-GCM-SHA384:ECDHE-ECDSA-AES128-GCM-SHA256:",
                     "ECDHE-ECDSA-CHACHA20-POLY1305:ECDHE-RSA-AES256-GCM-SHA384:",
                     "ECDHE-RSA-AES128-GCM-SHA256:ECDHE-RSA-CHACHA20-POLY1305"
                 ),
-                "curves_list": "X25519:P-256:P-384",
+                "curves_list": "X25519MLKEM768:X25519:P-256:P-384",
                 "sigalgs_list": concat!(
-                    "ecdsa_secp384r1_sha384:ecdsa_secp256r1_sha256:ed25519:",
-                    "rsa_pss_rsae_sha512:rsa_pss_rsae_sha384:rsa_pss_rsae_sha256:",
-                    "rsa_pkcs1_sha512:rsa_pkcs1_sha384:rsa_pkcs1_sha256"
+                    "ecdsa_secp384r1_sha384:ecdsa_secp256r1_sha256:ecdsa_secp521r1_sha512:",
+                    "ed25519:rsa_pss_rsae_sha512:rsa_pss_rsae_sha384:rsa_pss_rsae_sha256:",
+                    "rsa_pkcs1_sha512:rsa_pkcs1_sha384:rsa_pkcs1_sha256:",
+                    "mldsa44:mldsa65:mldsa87"
                 ),
-                "headers": [["user-agent", "aws-sdk-rust/1.3.10 os/linux lang/rust/1.92.0"]],
+                "ocsp_stapling": true,
+                "signed_cert_timestamps": false,
+                "session_ticket": true,
+                "psk_dhe_ke": true,
+                "headers": [["user-agent", "aws-sdk-rust/1.6.0 ua/2.1 api/codewhispererstreaming/0.1.19636 os/linux lang/rust/1.94.1 md/appVersion-3.7.0 app/AmazonQ-For-CLI"]],
             }),
         ),
         // HTTP/1.1 only, TLS 1.2 floor, the CLI's cipher and curve order and

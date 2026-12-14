@@ -1,6 +1,6 @@
 //! Provider `config` JSON for Kiro. Unknown keys are ignored.
 
-use crate::channel::{ChannelError, ProviderView};
+use gproxy_upstream::{ProviderView, UpstreamError};
 use serde::Deserialize;
 use std::collections::BTreeMap;
 
@@ -61,13 +61,13 @@ impl Default for KiroConfig {
 }
 
 impl KiroConfig {
-    pub fn from_view(provider: ProviderView<'_>) -> Result<Self, ChannelError> {
+    pub fn from_view(provider: ProviderView<'_>) -> Result<Self, UpstreamError> {
         serde_json::from_value(provider.config.clone())
-            .map_err(|error| ChannelError::InvalidConfig(error.to_string()))
+            .map_err(|error| UpstreamError::InvalidConfig(error.to_string()))
     }
 
     /// The region, refused rather than interpolated when it is not one.
-    pub(super) fn region(&self) -> Result<&str, ChannelError> {
+    pub(super) fn region(&self) -> Result<&str, UpstreamError> {
         let region = self.region.trim();
         let region = if region.is_empty() {
             DEFAULT_REGION
@@ -89,8 +89,15 @@ impl KiroConfig {
 
     /// The identity provider name the device authorization takes, in the
     /// upstream's own capitalisation (v3 `login.rs`).
-    pub(super) fn login_provider(&self) -> &'static str {
-        match self.login_provider.trim().to_ascii_lowercase().as_str() {
+    /// A login that names its variant (`github`, `google`) wins over the
+    /// provider's `login_provider`.
+    pub(super) fn login_provider(&self, variant: Option<&str>) -> &'static str {
+        match variant
+            .unwrap_or(&self.login_provider)
+            .trim()
+            .to_ascii_lowercase()
+            .as_str()
+        {
             "google" => "Google",
             _ => "Github",
         }
@@ -108,7 +115,7 @@ impl KiroConfig {
 
 /// A region goes into a host name, so it may only be what a region looks like
 /// (v3 `endpoint.rs::validate_region`).
-pub(super) fn validate_region(region: &str) -> Result<(), ChannelError> {
+pub(super) fn validate_region(region: &str) -> Result<(), UpstreamError> {
     if !region.is_empty()
         && region
             .bytes()
@@ -116,7 +123,7 @@ pub(super) fn validate_region(region: &str) -> Result<(), ChannelError> {
     {
         Ok(())
     } else {
-        Err(ChannelError::InvalidConfig(format!(
+        Err(UpstreamError::InvalidConfig(format!(
             "`{region}` is not an AWS region"
         )))
     }

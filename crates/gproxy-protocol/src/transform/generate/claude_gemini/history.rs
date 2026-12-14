@@ -8,6 +8,31 @@ use crate::{
 };
 use std::collections::BTreeMap;
 
+/// Adds what a Gemini content became to a Claude history. A tool result
+/// answers the assistant, so Claude takes it only from the user, whatever role
+/// a Gemini client sent it under.
+pub(crate) fn push(
+    messages: &mut Vec<c::Message>,
+    role: c::Role,
+    blocks: Vec<c::ContentBlock>,
+    report: &mut Report,
+) {
+    let (results, blocks): (Vec<_>, Vec<_>) = blocks.into_iter().partition(|block| {
+        role == c::Role::Assistant && matches!(block, c::ContentBlock::ToolResult(_))
+    });
+    if !results.is_empty() {
+        report.changed(
+            "contents.role",
+            "a function response under the model role is a Claude user tool result",
+        );
+    }
+    for (role, blocks) in [(role, blocks), (c::Role::User, results)] {
+        if !blocks.is_empty() {
+            messages.push(c::Message::builder(role, c::MessageContent::Blocks(blocks)).build());
+        }
+    }
+}
+
 #[derive(Default)]
 pub(crate) struct Calls {
     index: u64,
@@ -257,7 +282,7 @@ pub(crate) fn to_claude(
 ) -> Result<Vec<c::ContentBlock>, TransformError> {
     let mut out = Vec::new();
     for p in parts {
-        crate::transform::generate::gemini_controls::omitted(&p, report);
+        crate::transform::generate::gemini_controls::omitted(&p, report)?;
         if p.part_metadata.is_some() {
             report.omitted("part_metadata", "no Claude part metadata field");
         }

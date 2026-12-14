@@ -31,7 +31,7 @@ use gproxy_app::{
     config::{CacheBackendConfig, FileStorageConfig, StoreBackendConfig},
 };
 use gproxy_sdk::{Cache, Gproxy, GproxyBuilder, SyncMode};
-use gproxy_store::{Store, entity::config::setting};
+use gproxy_store::{SchemaReport, Store, entity::config::setting};
 use sea_orm::{ConnectOptions, Database, DatabaseConnection};
 
 use crate::{Error, Result, Settings, rotate};
@@ -114,20 +114,7 @@ pub async fn migrate(config: &AppConfig, status_only: bool) -> Result<()> {
         }
         return Ok(());
     }
-    let report = store.migrate().await?;
-    // The settings row is a precondition for every write that follows, and
-    // creating it here is what lets `serve` start against this database without
-    // doing any DDL of its own.
-    if store.settings().get().await?.is_none() {
-        store
-            .settings()
-            .update(setting::ActiveModel {
-                cors_origins: sea_orm::Set(serde_json::json!(config.cors_origins)),
-                trusted_proxies: sea_orm::Set(serde_json::json!(config.trusted_proxies)),
-                ..Default::default()
-            })
-            .await?;
-    }
+    let report = prepare(&store, config).await?;
     tracing::info!(
         installed = report.installed,
         applied = report.applied.len(),
@@ -140,6 +127,26 @@ pub async fn migrate(config: &AppConfig, status_only: bool) -> Result<()> {
         report.summary()
     );
     Ok(())
+}
+
+/// Synchronize the schema and make sure the settings row exists.
+///
+/// The one schema step `serve` and `migrate` share, so that a database
+/// prepared by either is one the other can read. The settings row is a
+/// precondition for every write that follows.
+async fn prepare(store: &Store<Connection>, config: &AppConfig) -> Result<SchemaReport> {
+    let report = store.sync().await?;
+    if store.settings().get().await?.is_none() {
+        store
+            .settings()
+            .update(setting::ActiveModel {
+                cors_origins: sea_orm::Set(serde_json::json!(config.cors_origins)),
+                trusted_proxies: sea_orm::Set(serde_json::json!(config.trusted_proxies)),
+                ..Default::default()
+            })
+            .await?;
+    }
+    Ok(report)
 }
 
 /// Assemble the engine and the product layer over one database.
@@ -159,17 +166,7 @@ pub(crate) async fn assemble(
     // to happen before a handle can exist. `DatabaseConnection` is a handle to
     // the same pool, so this is not a second connection.
     let store = Store::new(connection.clone());
-    store.sync().await?;
-    if store.settings().get().await?.is_none() {
-        store
-            .settings()
-            .update(setting::ActiveModel {
-                cors_origins: sea_orm::Set(serde_json::json!(config.cors_origins)),
-                trusted_proxies: sea_orm::Set(serde_json::json!(config.trusted_proxies)),
-                ..Default::default()
-            })
-            .await?;
-    }
+    prepare(&store, config).await?;
 
     let secrets = rotate::run(&store, &config.master_key).await?;
 
@@ -186,6 +183,7 @@ pub(crate) async fn assemble(
     for channel in crate::EXTRA_CHANNELS.get().into_iter().flatten() {
         builder = builder.channel(channel.clone());
     }
+    builder = builder.upstream(gproxy_app::mcp::kind());
     builder = match secrets.active_key {
         Some(key) => builder.master_key(key),
         None => builder.plaintext_secrets(),
@@ -273,7 +271,6 @@ fn describe(config: &AppConfig) -> String {
         StoreBackendConfig::Sqlite { path } => resolve(config, path).display().to_string(),
         // Never the DSN itself: it carries a password.
         StoreBackendConfig::Url { .. } => "the configured database".to_owned(),
-        StoreBackendConfig::D1 { binding } => format!("the D1 binding `{binding}`"),
         StoreBackendConfig::Libsql { .. } => "the configured libSQL database".to_owned(),
     }
 }
@@ -312,11 +309,6 @@ pub(crate) async fn open_connection(config: &AppConfig) -> Result<Connection> {
             options.sqlx_logging(false);
             Ok(Database::connect(options).await?)
         }
-        // Both exist for the edge host, which is handed its binding by the
-        // runtime rather than opening anything.
-        StoreBackendConfig::D1 { .. } => Err(Error::other(
-            "a D1 binding exists only inside a Cloudflare Worker; the native binary cannot open one",
-        )),
         StoreBackendConfig::Libsql { .. } => Err(Error::other(
             "this build does not open libSQL; use a `postgres://`, `mysql://` or SQLite store",
         )),
@@ -386,10 +378,6 @@ async fn cache(config: &AppConfig) -> Result<Arc<dyn Cache>> {
                 ))
             }
         }
-        CacheBackendConfig::Store => Err(Error::other(
-            "the database-backed cache exists for the edge host, where there is no Redis and no \
-             process to share memory with; a native instance uses `memory` or `redis`",
-        )),
     }
 }
 
@@ -516,32 +504,16 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn the_edge_only_backends_are_refused_with_an_explanation() {
-        for store in [
-            StoreBackendConfig::D1 {
-                binding: "DB".into(),
-            },
-            StoreBackendConfig::Libsql {
+    async fn libsql_is_refused_with_an_explanation() {
+        let config = AppConfig {
+            store: StoreBackendConfig::Libsql {
                 url: "libsql://x".into(),
                 token: None,
             },
-        ] {
-            let config = AppConfig {
-                store,
-                ..AppConfig::default()
-            };
-            let error = connect(&config).await.unwrap_err();
-            assert!(matches!(error, Error::Other(_)), "{error}");
-        }
-    }
-
-    #[tokio::test]
-    async fn the_database_backed_cache_is_refused_natively() {
-        let config = AppConfig {
-            cache: CacheBackendConfig::Store,
             ..AppConfig::default()
         };
-        assert!(cache(&config).await.is_err());
+        let error = connect(&config).await.unwrap_err();
+        assert!(matches!(error, Error::Other(_)), "{error}");
     }
 
     #[test]

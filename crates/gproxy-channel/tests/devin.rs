@@ -7,17 +7,18 @@ mod support;
 
 use futures_util::StreamExt;
 use gproxy_channel::{
-    BaseChannel, ChannelError, OutboundClient,
-    channel::{
-        ChannelState, CredentialContext, CredentialView, LoginMode, NoState, OperationContext,
-        ProviderView, QuotaScope, QuotaSubject, QuotaValue,
-    },
+    BaseChannel, OutboundClient,
+    channel::{OperationContext, QuotaScope, QuotaSubject, QuotaValue},
     channels::devin::{self, Devin},
 };
 use gproxy_protocol::{
     Dialect, HttpBody, WireRequest, WireResponse,
     capability::{CapabilityError, CapabilityFuture},
     connection::Bytes,
+};
+use gproxy_upstream::{
+    CredentialContext, CredentialView, LoginMode, NoState, ProviderView, UpstreamError,
+    UpstreamKind, UpstreamState,
 };
 use http::{HeaderMap, Method, StatusCode};
 use rust_decimal::Decimal;
@@ -112,7 +113,7 @@ fn context<'a>(
             body: HttpBody::Bytes(Bytes::from(serde_json::to_vec(&body).unwrap())),
         },
         client,
-        state: Arc::new(NoState::default()) as Arc<dyn ChannelState>,
+        state: Arc::new(NoState::default()) as Arc<dyn UpstreamState>,
         instance_id: Arc::from("local"),
         endpoint_override: None,
     }
@@ -293,7 +294,7 @@ fn envelope_round_trips_through_the_frame_reader() {
     let truncated = &message.as_bytes()[..message.as_bytes().len() - 2];
     assert!(matches!(
         devin::proto::parse(truncated).unwrap_err(),
-        ChannelError::InvalidResponse(_)
+        UpstreamError::InvalidResponse(_)
     ));
 }
 
@@ -357,8 +358,12 @@ async fn the_authorization_header_doubles_the_token_and_the_body_copy_stays_sing
         "application/connect+proto"
     );
     assert_eq!(headers.get("connect-protocol-version").unwrap(), "1");
-    assert_eq!(headers.get("connect-accept-encoding").unwrap(), "gzip");
-    assert_eq!(headers.get("user-agent").unwrap(), "connect-es/2.0.0");
+    assert!(headers.get("connect-accept-encoding").is_none());
+    assert!(
+        headers.get("user-agent").is_none(),
+        "the CLI sends no user-agent"
+    );
+    assert!(headers.get("sentry-trace").is_some());
 
     // The body is one uncompressed envelope; its ClientMetadata carries a
     // single copy of the token and a full-length fingerprint.
@@ -373,8 +378,9 @@ async fn the_authorization_header_doubles_the_token_and_the_body_copy_stays_sing
     let fingerprint = devin::proto::text_of(&metadata, 31).unwrap();
     assert_eq!(fingerprint.len(), devin::FINGERPRINT_HEX_CHARS);
     assert!(fingerprint.bytes().all(|byte| byte.is_ascii_hexdigit()));
+    assert_eq!(devin::proto::text_of(&metadata, 1), Some("devin-cli"));
     assert_eq!(
-        devin::proto::text_of(&metadata, 1),
+        devin::proto::text_of(&metadata, 28),
         Some(devin::CLIENT_NAME)
     );
     assert_eq!(
@@ -390,7 +396,7 @@ async fn the_authorization_header_doubles_the_token_and_the_body_copy_stays_sing
     // The caller's cap reaches CompletionConfig #2, not #3.
     let completion = devin::proto::parse(devin::proto::bytes_of(&fields, 8).unwrap()).unwrap();
     assert_eq!(devin::proto::varint_of(&completion, 2), Some(512));
-    assert_eq!(devin::proto::varint_of(&completion, 3), Some(128_000));
+    assert_eq!(devin::proto::varint_of(&completion, 3), Some(400));
 }
 
 #[test]
@@ -402,12 +408,12 @@ fn the_fingerprint_is_stable_per_credential_and_shape_checked() {
     assert!(devin::validate_fingerprint(&first).is_ok());
     assert!(matches!(
         devin::validate_fingerprint(&"ab".repeat(100)).unwrap_err(),
-        ChannelError::InvalidCredential
+        UpstreamError::InvalidCredential
     ));
     assert!(
         matches!(
             devin::validate_fingerprint(&"z".repeat(devin::FINGERPRINT_HEX_CHARS)).unwrap_err(),
-            ChannelError::InvalidCredential
+            UpstreamError::InvalidCredential
         ),
         "732 characters that are not hexadecimal are still the wrong value"
     );
@@ -428,7 +434,7 @@ async fn a_short_fingerprint_is_refused_before_anything_is_sent() {
         ))
         .await
         .unwrap_err();
-    assert!(matches!(error, ChannelError::InvalidCredential), "{error}");
+    assert!(matches!(error, UpstreamError::InvalidCredential), "{error}");
     assert!(
         client.sent().is_empty(),
         "a malformed fingerprint must never reach the upstream"
@@ -450,7 +456,7 @@ async fn a_missing_session_token_is_an_invalid_credential() {
         ))
         .await
         .unwrap_err();
-    assert!(matches!(error, ChannelError::InvalidCredential), "{error}");
+    assert!(matches!(error, UpstreamError::InvalidCredential), "{error}");
     assert!(client.sent().is_empty());
 }
 
@@ -595,7 +601,11 @@ async fn sent_fingerprint(secret: &Value, credential_id: &'static str) -> String
 async fn the_fingerprint_is_not_derived_from_the_session_token() {
     let token = secret();
     let first = sent_fingerprint(&token, "cred-1").await;
-    assert_eq!(first, sent_fingerprint(&token, "cred-1").await, "stable");
+    assert_ne!(
+        first,
+        sent_fingerprint(&token, "cred-1").await,
+        "the CLI sends a fresh #31 on every call"
+    );
     assert_ne!(
         first,
         sent_fingerprint(&token, "cred-2").await,
@@ -607,10 +617,12 @@ async fn the_fingerprint_is_not_derived_from_the_session_token() {
         "a value public to the upstream is never a function of the secret"
     );
     let seeded = json!({"session_token": "devin-session-token$abc", "device_seed": "my-seed"});
-    assert_eq!(
-        sent_fingerprint(&seeded, "cred-1").await,
+    let sent = sent_fingerprint(&seeded, "cred-1").await;
+    assert_eq!(sent.len(), devin::FINGERPRINT_HEX_CHARS);
+    assert_ne!(
+        sent,
         devin::derive_fingerprint("my-seed"),
-        "an explicit seed is what survives re-adding the account"
+        "the seed fixes the device, and #31 is drawn fresh from it per call"
     );
 }
 
@@ -692,8 +704,8 @@ fn a_router_selector_is_refused_with_its_own_reason() {
     let extra = std::collections::BTreeMap::new();
     for name in ["adaptive", "arena-alpha"] {
         let error = devin::resolve(name, &extra).unwrap_err();
-        let ChannelError::InvalidConfig(message) = &error else {
-            panic!("expected a configuration refusal: {error}");
+        let UpstreamError::InvalidRequest(message) = &error else {
+            panic!("expected a request refusal: {error}");
         };
         assert!(
             message.contains("AssignModel"),
@@ -728,15 +740,15 @@ async fn models_are_discovered_from_the_live_raw_protobuf_catalogue() {
         headers: HeaderMap::new(),
         body: HttpBody::Bytes(Bytes::from(catalogue.into_bytes())),
     }]);
-    let response = Devin
-        .list_models(context(
-            provider(&config),
-            credential(&secret, &metadata),
-            client.clone(),
-            json!({}),
-        ))
-        .await
-        .unwrap();
+    let mut listing = context(
+        provider(&config),
+        credential(&secret, &metadata),
+        client.clone(),
+        json!({}),
+    );
+    // A client's model list arrives as `ListModels / OpenAi`.
+    listing.dialect = Dialect::OpenAi;
+    let response = Devin.list_models(listing).await.unwrap();
     let body: Value = serde_json::from_str(&drain(response).await).unwrap();
     let ids: Vec<&str> = body["data"]
         .as_array()
@@ -1407,15 +1419,13 @@ async fn the_quota_query_reads_both_windows_from_plan_status() {
     let body: Value = serde_json::from_slice(body).unwrap();
     assert_eq!(body["metadata"]["apiKey"], "devin-session-token$abc");
     assert_eq!(
-        body["metadata"]["ideName"], "windsurf",
-        "one mirror's captured identity, verbatim, not a blend of the two"
+        body["metadata"]["ideName"], "chisel",
+        "the CLI's own GetUserStatus identity"
     );
-    assert_eq!(body["metadata"]["extensionName"], "windsurf");
-    assert_eq!(body["metadata"]["ideVersion"], "1.9600.41");
-    assert!(
-        body["metadata"].get("clientName").is_none() && body["metadata"].get("os").is_none(),
-        "the capture sends neither"
-    );
+    assert!(body["metadata"].get("extensionName").is_none());
+    assert_eq!(body["metadata"]["ideVersion"], devin::CLIENT_VERSION);
+    assert_eq!(body["metadata"]["clientName"], "chisel");
+    assert!(body["metadata"].get("os").is_some());
 
     assert_eq!(snapshot.entries.len(), 2);
     let daily = &snapshot.entries[0];
@@ -1574,7 +1584,7 @@ async fn a_transient_fault_on_the_account_call_is_not_read_as_a_dead_token() {
         })
         .await
         .unwrap_err();
-    let ChannelError::UpstreamResponse { status, .. } = error else {
+    let UpstreamError::UpstreamResponse { status, .. } = error else {
         panic!("the classified refusal");
     };
     assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
@@ -1611,14 +1621,16 @@ fn the_descriptor_declares_oauth_and_a_quota_query() {
     assert!(descriptor.config_key("models").is_some());
     assert!(descriptor.config_key("client_version").is_some());
     assert!(
-        descriptor.config_key("context_window").is_some(),
-        "CompletionConfig #3 is named for what the reference writes into it"
+        descriptor.config_key("max_newlines").is_some(),
+        "CompletionConfig #3 is the newline cap the CLI sends"
     );
     assert!(descriptor.config_key("allowed_headers").is_some());
+    let connection = Devin.default_connection().expect("a default client");
     assert!(
-        Devin.default_connection().is_none(),
-        "connect-es over plain HTTPS has no fingerprint to reproduce"
+        connection.gzip && !connection.brotli && !connection.zstd && !connection.deflate,
+        "the CLI decodes gzip only, so it advertises gzip only"
     );
+    assert!(connection.emulation.is_none());
     assert_eq!(
         Devin.native_dialects(
             provider(&Value::Null),

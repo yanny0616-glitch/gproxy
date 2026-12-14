@@ -12,9 +12,9 @@ vi.mock("@/api/credentials", () => ({ credentialDirectory: vi.fn(), credentialQu
 vi.mock("@/api/configuration", () => ({ credentials: { list: vi.fn() } }))
 
 const capabilities = { refresh: true, quotaQuery: true, quotaReset: false, services: true, websocket: false, paidUsage: false }
-const provider = (id: string, name: string): CredentialProviderDto => ({ id, name, displayName: null, channel: "claudecode", enabled: true, credentialKinds: ["oauth"], loginModes: [], capabilities })
+const provider = (id: string, name: string): CredentialProviderDto => ({ id, name, displayName: null, channel: "claudecode", enabled: true, credentialKinds: ["oauth"], loginModes: [], loginVariants: [], capabilities })
 const credential = (id: string, providerId: string, label: string): CredentialDto => ({ id, providerId, label, organizationId: null, teamId: null, userId: null, authKind: "oauth", hasSecret: true, version: 0, connectionProfileId: null, proxy: null, metadata: {}, expiresAtMs: null, refreshExpiresAtMs: null, status: "active", statusReason: null, enabled: true })
-const cycle = (credentialId: string, windowId: string, usedPercent: string): CredentialCycleDto => ({ id: `${credentialId}-${windowId}`, credentialId, windowId, dimensionId: null, scope: null, startsAtMs: 1_790_000_000_000, endsAtMs: 1_790_018_000_000, boundary: "observed", openedBy: "first_use", closedAtMs: null, costUsd: "1.5", sample: { usedPercent, used: null, limit: null, costUsd: "1.5", atMs: 1_790_001_000_000 }, estimatedAllowanceUsd: null })
+const cycle = (credentialId: string, windowId: string, usedPercent: string): CredentialCycleDto => ({ id: `${credentialId}-${windowId}`, credentialId, windowId, dimensionId: null, scope: null, startsAtMs: 1_790_000_000_000, endsAtMs: 1_790_018_000_000, boundary: "observed", openedBy: "first_use", closedAtMs: null, costUsd: "1.5", sample: { usedPercent, used: null, limit: null, costUsd: "1.5", atMs: 1_790_001_000_000 }, estimatedAllowanceUsd: null, balance: null })
 
 function mount() {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } })

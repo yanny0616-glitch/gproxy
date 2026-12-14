@@ -37,6 +37,7 @@ pub(crate) mod code_assist;
 #[cfg(any(
     feature = "cloudflare_ai_gateway",
     feature = "commandcode",
+    feature = "factory",
     feature = "trae",
     feature = "nvidia",
     feature = "cline",
@@ -70,8 +71,18 @@ pub(crate) mod services_common;
     feature = "kimi"
 ))]
 pub(crate) mod timer;
+/// The magic tool delivery strings, for the channels that speak Gemini.
+#[cfg(any(
+    feature = "aistudio",
+    feature = "antigravity",
+    feature = "geminicli",
+    feature = "playground",
+    feature = "vertex",
+    feature = "vertexexpress"
+))]
+pub(crate) mod tool_delivery;
 
-#[cfg(any(feature = "claudecode", feature = "claudeweb"))]
+#[cfg(feature = "claudeweb")]
 pub(crate) fn browser_connection() -> gproxy_client::ConnectionConfig {
     use gproxy_client::{Backend, ConnectionConfig, EmulationConfig};
 
@@ -91,7 +102,7 @@ pub(crate) fn browser_connection() -> gproxy_client::ConnectionConfig {
     }
 }
 
-#[cfg(any(feature = "claudecode", feature = "claudeweb"))]
+#[cfg(feature = "claudeweb")]
 /// wreq-util's platform name for the host (`std::env::consts::OS`).
 fn host_platform() -> &'static str {
     match std::env::consts::OS {

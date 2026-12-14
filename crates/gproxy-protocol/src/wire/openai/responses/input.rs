@@ -1404,9 +1404,11 @@ pub struct ImageGenerationCall {
     #[serde(rename = "type")]
     pub type_: ImageGenerationCallType,
     pub id: String,
+    // OpenAI documents the key as always there; OpenRouter does not, and
+    // an item that has only begun comes without it from some upstreams.
+    // Read as null, and written as null.
     #[wire(required)]
-    #[cfg_attr(feature = "schema", schemars(extend("x-gproxy-required" = true)))]
-    #[serde(deserialize_with = "required_nullable")]
+    #[serde(default)]
     pub result: Option<String>,
     pub status: ImageGenerationStatus,
     #[serde(default, flatten, skip_serializing_if = "serde_json::Map::is_empty")]
@@ -1865,12 +1867,13 @@ pub struct TextFormatJsonSchema {
     pub name: String,
     // Get input token counts.md:4246: user-provided map[unknown] JSON Schema.
     pub schema: Rest,
+    // A response echoes the format with `description: null` when none was given.
     #[serde(
         default,
-        deserialize_with = "present_optional",
+        deserialize_with = "present_nullable",
         skip_serializing_if = "Option::is_none"
     )]
-    pub description: Option<String>,
+    pub description: Option<Option<String>>,
     #[serde(
         default,
         deserialize_with = "present_nullable",
@@ -2653,6 +2656,10 @@ pub enum ReasoningEffort {
     High,
     Xhigh,
     Max,
+    /// The Codex CLI's `persistent` effort (offered by GPT-6.3 Astra), which
+    /// Responses calls `disabled` (`openai_models/reasoning_effort.rs`). It
+    /// does not turn reasoning off.
+    Disabled,
     /// Codex custom effort is serialized as an unsigned JSON integer.
     #[serde(untagged)]
     Numeric(u64),

@@ -11,7 +11,7 @@ use sha2::{Digest as _, Sha256};
 use super::config::DevinConfig;
 use super::models;
 use super::proto::Message;
-use crate::channel::{ChannelError, CredentialView};
+use gproxy_upstream::{CredentialView, UpstreamError};
 
 // GetChatMessageRequest
 const REQ_CLIENT_METADATA: u32 = 1;
@@ -20,6 +20,7 @@ const REQ_CHAT_MESSAGE: u32 = 3;
 /// A constant 5 on every captured request; its meaning is not recorded.
 const REQ_CONSTANT_SEVEN: u32 = 7;
 const REQ_COMPLETION_CONFIG: u32 = 8;
+const REQ_TOOL_CHOICE: u32 = 12;
 /// A constant 1 on every captured request; its meaning is not recorded.
 const REQ_CONSTANT_TWENTY: u32 = 20;
 const REQ_MODEL_SELECTOR: u32 = 21;
@@ -34,21 +35,23 @@ const META_VERSION_ECHO: u32 = 7;
 const META_CLIENT_NAME_ECHO: u32 = 12;
 const META_USER_JWT: u32 = 21;
 const META_FINGERPRINT: u32 = 31;
+/// The CLI's internal name again, on the chat call only (captured 2026-11-28).
+const META_CLIENT_LABEL: u32 = 28;
 
 // ChatMessage
 const MSG_UUID: u32 = 1;
 const MSG_SOURCE: u32 = 2;
 const MSG_TEXT: u32 = 3;
 const MSG_IMAGES: u32 = 10;
+const MSG_USER_PROMPT: u32 = 8;
 const IMAGE_BASE64: u32 = 1;
 const IMAGE_MIME: u32 = 2;
 
 // CompletionConfig
 const COMPLETION_ENABLED: u32 = 1;
 const COMPLETION_MAX_TOKENS: u32 = 2;
-/// Declared `max_newlines` by the reference and written the context window by
-/// it; see `config::DEFAULT_CONTEXT_WINDOW` for the contradiction.
-const COMPLETION_CONTEXT_WINDOW: u32 = 3;
+/// `max_newlines`; see `config::DEFAULT_MAX_NEWLINES`.
+const COMPLETION_MAX_NEWLINES: u32 = 3;
 const COMPLETION_TEMPERATURE: u32 = 5;
 const COMPLETION_TOP_K: u32 = 7;
 const COMPLETION_TOP_P: u32 = 8;
@@ -64,18 +67,25 @@ const SOURCE_ASSISTANT: u64 = 2;
 const MIN_TEMPERATURE: f64 = 0.001;
 const DEFAULT_TEMPERATURE: f64 = 1.0;
 const DEFAULT_TOP_K: u64 = 40;
-const DEFAULT_TOP_P: f64 = 0.95;
+/// The CLI holds top_p as an f32 and widens it, so the default goes out as
+/// 0.95f32, not 0.95 (`000000606666ee3f`, captured 2026-11-28).
+const DEFAULT_TOP_P: f64 = 0.95_f32 as f64;
 
-/// `ClientMetadata` #31 must be 732 hexadecimal characters, i.e. 366 bytes.
-/// A shorter value trips a server-side "internal" error; the value itself is
-/// not session-bound, so any hex string of that length is accepted
-/// (`devin-connect.js` file header §2 and `generateFingerprint`).
-pub const FINGERPRINT_HEX_CHARS: usize = 732;
+/// `ClientMetadata` #31: Devin CLI 3000.15.14 sends 430 hexadecimal characters
+/// (215 bytes), a fresh value on every call (captured 2026-11-28). The
+/// reference recorded 732 from an older build; a configured fingerprint of
+/// that length is still sent as it is.
+pub const FINGERPRINT_HEX_CHARS: usize = 430;
+const LEGACY_FINGERPRINT_HEX_CHARS: usize = 732;
 
 /// The session token and the client identity that travel with it.
 pub(super) struct Auth<'a> {
     pub token: &'a str,
+    /// This credential's device identity: stable, so sessions derived from it
+    /// stay put. #31 itself is drawn fresh from it per call unless the
+    /// credential configured one.
     pub fingerprint: String,
+    pub configured_fingerprint: bool,
     pub user_jwt: Option<&'a str>,
 }
 
@@ -83,20 +93,22 @@ pub(super) struct Auth<'a> {
 /// `api_key` accepted for manual credentials and `access_token` for saved OAuth logins,
 /// plus an optional `fingerprint`, an optional `device_seed` and an optional
 /// short-lived `user_jwt`.
-pub(super) fn auth<'a>(credential: &CredentialView<'a>) -> Result<Auth<'a>, ChannelError> {
+pub(super) fn auth<'a>(credential: &CredentialView<'a>) -> Result<Auth<'a>, UpstreamError> {
     let token = ["session_token", "api_key", "token", "access_token"]
         .into_iter()
         .find_map(|key| credential.secret.get(key).and_then(Value::as_str))
         .map(str::trim)
         .filter(|token| !token.is_empty())
-        .ok_or(ChannelError::InvalidCredential)?;
-    let fingerprint = match credential.secret.get("fingerprint").and_then(Value::as_str) {
+        .ok_or(UpstreamError::InvalidCredential)?;
+    let configured = credential.secret.get("fingerprint").and_then(Value::as_str);
+    let fingerprint = match configured {
         Some(configured) => validate_fingerprint(configured.trim())?.to_owned(),
         None => derive_fingerprint(&fingerprint_seed(credential)),
     };
     Ok(Auth {
         token,
         fingerprint,
+        configured_fingerprint: configured.is_some(),
         user_jwt: credential
             .secret
             .get("user_jwt")
@@ -135,14 +147,16 @@ fn fingerprint_seed(credential: &CredentialView<'_>) -> String {
 /// Reject a fingerprint the upstream would reject, here rather than there:
 /// the server's complaint is an opaque "internal" error that looks like a
 /// dead account.
-pub fn validate_fingerprint(value: &str) -> Result<&str, ChannelError> {
-    if value.len() != FINGERPRINT_HEX_CHARS || !value.bytes().all(|byte| byte.is_ascii_hexdigit()) {
-        return Err(ChannelError::InvalidCredential);
+pub fn validate_fingerprint(value: &str) -> Result<&str, UpstreamError> {
+    if ![FINGERPRINT_HEX_CHARS, LEGACY_FINGERPRINT_HEX_CHARS].contains(&value.len())
+        || !value.bytes().all(|byte| byte.is_ascii_hexdigit())
+    {
+        return Err(UpstreamError::InvalidCredential);
     }
     Ok(value)
 }
 
-/// Stretch a seed into the 366 bytes #31 wants: SHA-256 in counter mode with
+/// Stretch a seed into the 215 bytes #31 wants: SHA-256 in counter mode with
 /// a label, which is the HKDF expand phase the reference uses (it reaches for
 /// HMAC-SHA256; the label, not the construction, is what does the work here).
 /// Same seed in, same fingerprint out, with nothing persisted; a different
@@ -172,10 +186,10 @@ pub fn derive_fingerprint(seed: &str) -> String {
 
 /// A random version-4 UUID: the per-message and per-session identifiers the
 /// upstream lets the client choose.
-pub(super) fn uuid() -> Result<String, ChannelError> {
+pub(super) fn uuid() -> Result<String, UpstreamError> {
     let mut bytes = [0_u8; 16];
     getrandom::fill(&mut bytes).map_err(|error| {
-        ChannelError::InvalidConfig(format!(
+        UpstreamError::Host(format!(
             "operating-system randomness is unavailable: {error}"
         ))
     })?;
@@ -220,7 +234,7 @@ struct Turn {
     reasoning: super::reasoning::Reasoning,
 }
 
-pub(super) fn parse(body: &[u8]) -> Result<Value, ChannelError> {
+pub(super) fn parse(body: &[u8]) -> Result<Value, UpstreamError> {
     let value: Value = serde_json::from_slice(body)
         .map_err(|error| super::bad_request(format!("devin request JSON: {error}")))?;
     if value.is_object() {
@@ -247,10 +261,32 @@ fn stop_sequences(request: &Value) -> Vec<String> {
     }
 }
 
-pub(super) fn client_metadata(config: &DevinConfig, auth: &Auth<'_>) -> Message {
+/// Which call the metadata rides on. The CLI names itself `devin-cli` in #1
+/// on the chat call and adds #28; the account calls carry `chisel` in #1
+/// (captured 2026-11-28).
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Call {
+    Chat,
+    Account,
+}
+
+pub(super) fn client_metadata(
+    config: &DevinConfig,
+    auth: &Auth<'_>,
+    call: Call,
+) -> Result<Message, UpstreamError> {
+    let name = match call {
+        Call::Chat => super::config::CHAT_CLIENT_NAME,
+        Call::Account => config.client_name.as_str(),
+    };
+    let fingerprint = if auth.configured_fingerprint {
+        auth.fingerprint.clone()
+    } else {
+        derive_fingerprint(&format!("{}:{}", auth.fingerprint, uuid()?))
+    };
     let mut metadata = Message::new();
     metadata
-        .string(META_CLIENT_NAME, &config.client_name)
+        .string(META_CLIENT_NAME, name)
         .string(META_CLIENT_VERSION, &config.client_version)
         .string(META_SESSION_TOKEN, auth.token)
         .string(META_LOCALE, &config.locale)
@@ -260,15 +296,18 @@ pub(super) fn client_metadata(config: &DevinConfig, auth: &Auth<'_>) -> Message 
     if let Some(jwt) = auth.user_jwt {
         metadata.string(META_USER_JWT, jwt);
     }
-    metadata.string(META_FINGERPRINT, &auth.fingerprint);
-    metadata
+    if call == Call::Chat {
+        metadata.string(META_CLIENT_LABEL, &config.client_name);
+    }
+    metadata.string(META_FINGERPRINT, &fingerprint);
+    Ok(metadata)
 }
 
 pub(super) fn build(
     request: &Value,
     config: &DevinConfig,
     auth: &Auth<'_>,
-) -> Result<Prepared, ChannelError> {
+) -> Result<Prepared, UpstreamError> {
     let model = request
         .get("model")
         .and_then(Value::as_str)
@@ -413,14 +452,8 @@ pub(super) fn build(
         return Err(super::bad_request("devin request has no usable content"));
     }
 
-    if request.get("tool_choice").is_some_and(|choice| {
-        !choice.is_null() && !matches!(choice.as_str(), Some("auto" | "none"))
-    }) {
-        return Err(super::bad_request(
-            "devin supports only auto or none tool_choice",
-        ));
-    }
-    let tools: Vec<&Value> = if request.get("tool_choice").and_then(Value::as_str) == Some("none") {
+    let tool_choice = request.get("tool_choice");
+    let tools: Vec<&Value> = if tool_choice.and_then(Value::as_str) == Some("none") {
         Vec::new()
     } else {
         request
@@ -438,6 +471,25 @@ pub(super) fn build(
             )
             .collect()
     };
+    // ChatToolChoice (#12): 1 = option name, 2 = tool name. Verified live
+    // 2026-11-25: `required` and `function` + name force a call, `none` drops
+    // the tools upstream, and unknown option names (including `any`) are
+    // rejected. `auto` is the upstream default and is not written; `none`
+    // already removes the tools above.
+    let forced: Option<(&str, Option<&str>)> = if tools.is_empty() {
+        None
+    } else {
+        match tool_choice {
+            Some(Value::String(choice)) if choice == "required" => Some(("required", None)),
+            Some(choice @ Value::Object(_)) => choice
+                .get("function")
+                .and_then(|function| function.get("name"))
+                .and_then(Value::as_str)
+                .filter(|name| !name.is_empty())
+                .map(|name| ("function", Some(name))),
+            _ => None,
+        }
+    };
     if !tools.is_empty() && system.trim().is_empty() {
         system = "You are a helpful assistant.".into();
     }
@@ -447,7 +499,7 @@ pub(super) fn build(
         .and_then(Value::as_u64)
         .filter(|cap| *cap > 0);
 
-    let metadata = client_metadata(config, auth);
+    let metadata = client_metadata(config, auth, Call::Chat)?;
 
     let mut completion = Message::new();
     let temperature = request
@@ -461,7 +513,7 @@ pub(super) fn build(
             COMPLETION_MAX_TOKENS,
             max_tokens.unwrap_or(config.max_tokens),
         )
-        .varint(COMPLETION_CONTEXT_WINDOW, config.context_window)
+        .varint(COMPLETION_MAX_NEWLINES, config.max_newlines)
         .double(COMPLETION_TEMPERATURE, temperature)
         .varint(
             COMPLETION_TOP_K,
@@ -516,6 +568,14 @@ pub(super) fn build(
             );
         out.message(10, &definition);
     }
+    if let Some((option, name)) = forced {
+        let mut choice = Message::new();
+        choice.string(1, option);
+        if let Some(name) = name {
+            choice.string(2, name);
+        }
+        out.message(REQ_TOOL_CHOICE, &choice);
+    }
     // Session metadata is appended after validation by session::Session.
 
     Ok(Prepared {
@@ -526,12 +586,19 @@ pub(super) fn build(
     })
 }
 
-fn chat_message(turn: &Turn) -> Result<Message, ChannelError> {
+fn chat_message(turn: &Turn) -> Result<Message, UpstreamError> {
     let mut message = Message::new();
     message
         .string(MSG_UUID, &uuid()?)
         .varint(MSG_SOURCE, turn.source)
         .string(MSG_TEXT, &turn.text);
+    // The CLI marks the person's own prompt with #8 `{1: 1}`; context it
+    // injects as user turns goes without (captured 2026-11-28).
+    if turn.source == SOURCE_USER {
+        let mut kind = Message::new();
+        kind.varint(1, 1);
+        message.message(MSG_USER_PROMPT, &kind);
+    }
     if !turn.reasoning.text.is_empty() {
         message.string(11, &turn.reasoning.text);
     }

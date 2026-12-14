@@ -3,11 +3,10 @@
 mod support;
 
 use gproxy_channel::{
-    BaseChannel, ChannelError, OperationContext, OutboundClient,
+    BaseChannel, OperationContext, OutboundClient,
     channel::{
-        AuthorizationCode, AuthorizationRequest, CallerUsage, CallerUsageWindow, ChannelState,
-        CredentialContext, CredentialView, LoginContext, NoState, PrepareContext, ProviderView,
-        QuotaHeaderContext, QuotaScope, QuotaValue, QuotaWindow, ServiceContext, ServiceView,
+        PrepareContext, QuotaHeaderContext, QuotaScope, QuotaValue, QuotaWindow, ServiceContext,
+        ServiceView,
     },
     channels::claudecode::{
         CLI_USER_AGENT, Claudecode, DEFAULT_CLIENT_ID, DEFAULT_REDIRECT_URI, KIND_FILE, KIND_SKILL,
@@ -20,6 +19,11 @@ use gproxy_protocol::{
         Version,
     },
     connection::Bytes,
+};
+use gproxy_upstream::{
+    AuthorizationCode, AuthorizationRequest, CallerUsage, CallerUsageWindow, CredentialContext,
+    CredentialView, LoginContext, NoState, ProviderView, UpstreamError, UpstreamKind,
+    UpstreamState,
 };
 use http::{HeaderMap, HeaderValue, Method, StatusCode};
 use serde_json::{Value, json};
@@ -144,20 +148,11 @@ fn messages_request(headers: HeaderMap, body: Value) -> WireRequest {
 }
 
 #[test]
-fn default_connections_separate_api_requests_and_browser_initialization() {
-    use gproxy_channel::channel::ConnectionPurpose;
-    use gproxy_client::{Backend, EmulationConfig};
+fn default_connection_uses_wreq_without_emulation() {
+    use gproxy_client::Backend;
     let api = Claudecode.default_connection().expect("channel default");
     assert_eq!(api.backend, Backend::Wreq);
     assert!(api.emulation.is_none());
-    let cookie = Claudecode
-        .default_connection_for(ConnectionPurpose::Browser)
-        .unwrap();
-    assert_eq!(cookie.backend, Backend::Wreq);
-    assert!(matches!(
-        cookie.emulation,
-        Some(EmulationConfig::Preset { .. })
-    ));
 }
 
 // Billing assertions compare attribution separately from the final-body checksum.
@@ -188,7 +183,7 @@ fn prepares_messages_with_cli_identity_and_request_hygiene() {
     );
     headers.insert(
         "user-agent",
-        HeaderValue::from_static("claude-cli/2.1.326 (external, sdk-cli)"),
+        HeaderValue::from_static("claude-cli/2.1.346 (external, sdk-cli)"),
     );
     headers.insert("x-request-id", HeaderValue::from_static("req-1"));
     let body = json!({
@@ -198,7 +193,7 @@ fn prepares_messages_with_cli_identity_and_request_hygiene() {
         "top_p": 0.9,
         "top_k": 40,
         "system": [
-            {"type":"text", "text":"x-anthropic-billing-header: cc_version=2.1.326.abc; cc_entrypoint=sdk-cli;"},
+            {"type":"text", "text":"x-anthropic-billing-header: cc_version=2.1.346.abc; cc_entrypoint=sdk-cli;"},
             {"type":"text", "text":" policy "},
             {"type":"text", "text":" ", "cache_control":{"type":"ephemeral"}}
         ],
@@ -228,7 +223,7 @@ fn prepares_messages_with_cli_identity_and_request_hygiene() {
         "oauth beta first, client betas kept, context-1m stripped, fast mode derived"
     );
     assert_eq!(h["x-app"], "cli");
-    assert_eq!(h["user-agent"], "claude-cli/2.1.326 (external, sdk-cli)");
+    assert_eq!(h["user-agent"], "claude-cli/2.1.346 (external, sdk-cli)");
     assert_eq!(h["x-claude-code-session-id"], "session-1");
     assert_eq!(h["x-stainless-package-version"], "0.128.0");
     assert_eq!(h["anthropic-dangerous-direct-browser-access"], "true");
@@ -250,7 +245,7 @@ fn prepares_messages_with_cli_identity_and_request_hygiene() {
     let billing = billing.as_str();
     assert_eq!(
         billing,
-        "x-anthropic-billing-header: cc_version=2.1.326.db7; cc_entrypoint=sdk-cli; cch=00000;",
+        "x-anthropic-billing-header: cc_version=2.1.346.c44; cc_entrypoint=sdk-cli; cch=00000;",
         "a client block without turn fragments is a side call and stays bare"
     );
     let ids: Value = serde_json::from_str(shaped["metadata"]["user_id"].as_str().unwrap()).unwrap();
@@ -330,7 +325,7 @@ fn prepares_messages_with_cli_identity_and_request_hygiene() {
             },
             endpoint_override: None,
         }),
-        Err(ChannelError::UnsupportedOperation(_))
+        Err(UpstreamError::UnsupportedOperation(_))
     ));
     assert_eq!(
         Claudecode.native_dialects(provider(&config, None), Operation::StreamGenerateContent),
@@ -386,7 +381,7 @@ fn billing_block_keeps_valid_client_fragments_in_cli_order() {
             "cc_workload=agent_run; cc_entrypoint=sdk-ts; cc_secret=leak; cch=11111; cc_turn_origin=user; cc_gateway=1;"
         )),
         concat!(
-            "x-anthropic-billing-header: cc_version=2.1.326.db7; cc_entrypoint=sdk-ts; cch=00000; ",
+            "x-anthropic-billing-header: cc_version=2.1.346.c44; cc_entrypoint=sdk-ts; cch=00000; ",
             "cc_workload=agent_run; cc_is_subagent=true; cc_prev_req=req_0123abc-XYZ_; ",
             "cc_prompt_id=0B1C2D3E-4F50-4A6B-8C7D-8E9F0A1B2C3D; cc_turn_origin=user; ",
             "cc_prev_msg=msg_0123abc_XYZ; cc_prev_prompt_index=0; cc_prev_turn_index=12; cc_dispatch_entrypoint=claude-desktop;"
@@ -404,7 +399,7 @@ fn billing_block_keeps_valid_client_fragments_in_cli_order() {
     ));
     assert_eq!(
         derived,
-        "x-anthropic-billing-header: cc_version=2.1.326.db7; cc_entrypoint=cli; cch=00000;"
+        "x-anthropic-billing-header: cc_version=2.1.346.c44; cc_entrypoint=cli; cch=00000;"
     );
     for invalid in [
         "msg_",
@@ -469,7 +464,7 @@ struct MemoryState {
     entries: Mutex<HashMap<String, Entry>>,
     counter: AtomicU64,
 }
-impl ChannelState for MemoryState {
+impl UpstreamState for MemoryState {
     fn get<'a>(
         &'a self,
         key: &'a str,
@@ -707,6 +702,7 @@ async fn authorize_url_and_code_exchange_follow_the_cli() {
     let context = LoginContext {
         provider: provider(&config, None),
         client: &client,
+        variant: None,
     };
     let login = Claudecode.oauth_authorization_code().unwrap();
     let start = login
@@ -733,7 +729,7 @@ async fn authorize_url_and_code_exchange_follow_the_cli() {
         "response_type=code",
         "redirect_uri=https%3A%2F%2Fplatform.claude.com%2Foauth%2Fcode%2Fcallback",
         "scope=org%3Acreate_api_key%20user%3Aprofile%20user%3Ainference",
-        "user%3Aplugins",
+        "user%3Aplugins%20user%3Aprivacy_consents%3Awrite%20org%3Adesktop_config",
         "code_challenge=ch",
         "code_challenge_method=S256",
         "state=st",
@@ -758,6 +754,11 @@ async fn authorize_url_and_code_exchange_follow_the_cli() {
     assert_eq!(credential.access_token, "at-new");
     assert_eq!(credential.refresh_token.as_deref(), Some("rt-new"));
     assert_eq!(credential.scopes, vec!["user:profile", "user:inference"]);
+    let grant_lifetime_ms = 30 * 86_400_000;
+    assert!(
+        (before + grant_lifetime_ms..=now_ms() + grant_lifetime_ms)
+            .contains(&credential.refresh_expires_at_ms.unwrap())
+    );
     let expires = credential.expires_at_ms.unwrap();
     assert!(expires >= before + 3_600_000 && expires <= now_ms() + 3_600_000);
     assert_eq!(credential.provider_fields["account_uuid"], "account-1");
@@ -787,133 +788,31 @@ async fn authorize_url_and_code_exchange_follow_the_cli() {
     assert_eq!(body["state"], "st");
     assert_eq!(sent[1].1, "https://api.anthropic.com/api/oauth/profile");
     assert_eq!(sent[1].2["authorization"], "Bearer at-new");
-}
 
-#[tokio::test]
-async fn cookie_import_bootstraps_authorizes_and_exchanges() {
-    let config = json!({});
-    let client = ScriptClient::new(vec![
-        raw_reply(StatusCode::FORBIDDEN, "<title>Just a moment...</title>"),
-        raw_reply(
-            StatusCode::OK,
-            r#"{"usage":{}} {"account":{"memberships":[{"organization":{"uuid":"org-api","capabilities":["api"]}},{"organization":{"uuid":"org-sub","capabilities":["claude_max"]}}]}}"#,
-        ),
-        reply(
-            StatusCode::OK,
-            json!({"redirect_uri": "https://platform.claude.com/oauth/code/callback?code=code-1&state=state"}),
-        ),
-        reply(
-            StatusCode::OK,
-            json!({"access_token": "fresh", "expires_in": 3600, "scope": "user:inference user:file_upload"}),
-        ),
-        reply(
-            StatusCode::OK,
-            json!({"account": {"uuid": "account-1", "email": "user@example.com"},
-                   "organization": {"uuid": "org-sub", "organization_type": "claude_max"}}),
-        ),
-    ]);
-    let imported = json!({"cookie": "Cookie: cf_clearance=clear; sessionKey=sk-ant-sid01-example"});
-    let acquired = Claudecode
-        .credential_refresh()
-        .unwrap()
-        .refresh(CredentialContext {
-            provider: provider(&config, None),
-            credential: credential(&imported, &Value::Null),
-            client: &client,
-        })
-        .await
-        .unwrap();
-    let metadata = acquired.metadata.as_ref().unwrap();
-    assert_eq!(acquired.secret["access_token"], "fresh");
-    assert!(acquired.secret.get("refresh_token").unwrap().is_null());
-    assert_eq!(
-        acquired.secret["cookie"],
-        "cf_clearance=clear; sessionKey=sk-ant-sid01-example"
+    let settings_client = ScriptClient::new(vec![reply(
+        StatusCode::OK,
+        json!({"access_token":"settings","refresh_token":"rotated","scope":"user:profile org:desktop_config"}),
+    )]);
+    let result = login
+        .exchange(
+            LoginContext {
+                client: &settings_client,
+                variant: None,
+                ..context
+            },
+            AuthorizationCode {
+                code: "code-2",
+                redirect_uri: DEFAULT_REDIRECT_URI,
+                code_verifier: "ver",
+                state: "st",
+                provider_state: &BTreeMap::new(),
+            },
+        )
+        .await;
+    assert!(
+        matches!(result, Err(UpstreamError::InvalidResponse(message)) if message.contains("user:inference"))
     );
-    assert!(acquired.expires_at_ms.unwrap() > now_ms());
-    assert_eq!(metadata["account_uuid"], "account-1");
-    assert_eq!(metadata["organization_uuid"], "org-sub");
-    assert_eq!(metadata["user_email"], "user@example.com");
-    assert!(metadata.get("cookie").is_none(), "the cookie is secret");
-    let sent = client.sent();
-    assert_eq!(sent.len(), 5);
-    assert_eq!(sent[0].1, "https://claude.ai/api/bootstrap");
-    assert_eq!(
-        sent[1].1, "https://claude.ai/api/bootstrap",
-        "challenge retried"
-    );
-    assert_eq!(
-        sent[1].2["cookie"],
-        "cf_clearance=clear; sessionKey=sk-ant-sid01-example"
-    );
-    assert_eq!(sent[1].2["origin"], "https://claude.ai");
-    assert_eq!(
-        sent[2].1,
-        "https://api.anthropic.com/v1/oauth/org-sub/authorize"
-    );
-    let authorize: Value = serde_json::from_slice(&sent[2].3).unwrap();
-    assert_eq!(authorize["organization_uuid"], "org-sub");
-    assert_eq!(authorize["code_challenge_method"], "S256");
-    assert_eq!(sent[2].2["anthropic-beta"], "oauth-2025-04-20");
-    assert_eq!(sent[3].1, "https://api.anthropic.com/v1/oauth/token");
-    assert_eq!(
-        sent[3].2["content-type"],
-        "application/x-www-form-urlencoded"
-    );
-    let form = String::from_utf8(sent[3].3.clone()).unwrap();
-    assert!(form.contains("grant_type=authorization_code"), "{form}");
-    assert!(form.contains("code=code-1"), "{form}");
-    assert!(form.contains("state="), "{form}");
-    assert_eq!(sent[4].1, "https://api.anthropic.com/api/oauth/profile");
-
-    // A cookie-only credential refreshes by minting again and keeps the
-    // facts the earlier login recorded.
-    let client = ScriptClient::new(vec![
-        raw_reply(
-            StatusCode::OK,
-            r#"{"account":{"memberships":[{"organization":{"uuid":"org-sub","capabilities":["claude_pro"]}}]}}"#,
-        ),
-        reply(
-            StatusCode::OK,
-            json!({"redirect_uri": "https://platform.claude.com/oauth/code/callback?code=code-2"}),
-        ),
-        reply(
-            StatusCode::OK,
-            json!({"access_token": "fresher", "expires_in": 60}),
-        ),
-        reply(StatusCode::NOT_FOUND, json!({})),
-    ]);
-    let metadata = Value::Null;
-    let update = Claudecode
-        .credential_refresh()
-        .unwrap()
-        .refresh(CredentialContext {
-            provider: provider(&config, None),
-            credential: credential(&acquired.secret, &metadata),
-            client: &client,
-        })
-        .await
-        .unwrap();
-    assert_eq!(update.secret["access_token"], "fresher");
-    assert_eq!(
-        update.secret["cookie"],
-        "cf_clearance=clear; sessionKey=sk-ant-sid01-example"
-    );
-    assert_eq!(
-        update.secret["provider_fields"]["user_email"],
-        "user@example.com"
-    );
-    assert_eq!(
-        update.secret["scopes"],
-        json!(["user:inference", "user:file_upload"])
-    );
-    assert!(update.expires_at_ms.unwrap() > now_ms());
-    assert_eq!(client.sent().len(), 4);
-
-    assert!(matches!(
-        Claudecode.validate_credential_secret(&json!({"cookie": "not a cookie"})),
-        Err(ChannelError::InvalidCredential)
-    ));
+    assert_eq!(settings_client.sent().len(), 1);
 }
 
 #[tokio::test]
@@ -941,7 +840,9 @@ async fn refresh_rotates_tokens_and_classifies_rejections() {
         ),
     ]);
     let mut secret = secret("stale");
-    secret["scopes"] = json!(["user:inference", "user:projects:read"]);
+    let grant_deadline = now_ms() + 3_600_000;
+    secret["refresh_expires_at_ms"] = json!(grant_deadline);
+    secret["scopes"] = json!(["user:inference", "user:projects:read", "org:desktop_config"]);
     let metadata = json!({"account_uuid": "account-meta"});
     let refresher = Claudecode.credential_refresh().unwrap();
     let context = || CredentialContext {
@@ -950,6 +851,13 @@ async fn refresh_rotates_tokens_and_classifies_rejections() {
         client: &client,
     };
     let before = now_ms();
+    let mut valid_access = credential(&secret, &metadata);
+    valid_access.expires_at_ms = Some(before + 3_600_000);
+    assert!(
+        refresher
+            .proactive_refresh_reason(valid_access, before)
+            .is_none()
+    );
     let update = refresher.refresh(context()).await.unwrap();
     assert_eq!(update.secret["access_token"], "fresh");
     assert_eq!(update.secret["refresh_token"], "rotated");
@@ -959,7 +867,7 @@ async fn refresh_rotates_tokens_and_classifies_rejections() {
     );
     let expires = update.expires_at_ms.unwrap();
     assert!(expires >= before + 1_800_000 && expires <= now_ms() + 1_800_000);
-    assert!(update.secret["refresh_expires_at_ms"].as_i64().unwrap() >= before + 86_400_000);
+    assert_eq!(update.secret["refresh_expires_at_ms"], grant_deadline);
     assert_eq!(update.secret["provider_fields"]["device_id"], "device-1");
     assert_eq!(
         update.secret["provider_fields"]["account_uuid"],
@@ -982,13 +890,13 @@ async fn refresh_rotates_tokens_and_classifies_rejections() {
 
     let update = refresher.refresh(context()).await.unwrap();
     assert_eq!(update.secret["access_token"], "fresh-2");
+    assert_eq!(update.secret["refresh_expires_at_ms"], grant_deadline);
     assert_eq!(
         update.secret["refresh_token"], "rt-1",
         "an unrotated refresh token is kept"
     );
     assert_eq!(
-        update.secret["scopes"],
-        json!(["user:inference", "user:projects:read"]),
+        update.secret["scopes"], secret["scopes"],
         "scopes are kept when the response names none"
     );
     let expires = update.expires_at_ms.unwrap();
@@ -999,22 +907,22 @@ async fn refresh_rotates_tokens_and_classifies_rejections() {
 
     let error = refresher.refresh(context()).await.err().expect("rejected");
     assert!(
-        matches!(&error, ChannelError::RefreshRejected(code) if code == "invalid_grant"),
+        matches!(&error, UpstreamError::RefreshRejected(code) if code == "invalid_grant"),
         "{error}"
     );
     let error = refresher.refresh(context()).await.err().expect("transient");
     assert!(
-        matches!(error, ChannelError::UpstreamResponse { status, .. } if status == StatusCode::BAD_GATEWAY),
+        matches!(error, UpstreamError::UpstreamResponse { status, .. } if status == StatusCode::BAD_GATEWAY),
         "a 5xx is transient"
     );
     let error = refresher.refresh(context()).await.err().expect("transient");
     assert!(
-        matches!(error, ChannelError::UpstreamResponse { status, .. } if status == StatusCode::UNAUTHORIZED),
+        matches!(error, UpstreamError::UpstreamResponse { status, .. } if status == StatusCode::UNAUTHORIZED),
         "a 401 without invalid_grant is transient"
     );
     let error = refresher.refresh(context()).await.err().expect("transient");
     assert!(
-        matches!(error, ChannelError::UpstreamResponse { status, .. } if status == StatusCode::TOO_MANY_REQUESTS),
+        matches!(error, UpstreamError::UpstreamResponse { status, .. } if status == StatusCode::TOO_MANY_REQUESTS),
         "a 429 is transient"
     );
 
@@ -1028,7 +936,7 @@ async fn refresh_rotates_tokens_and_classifies_rejections() {
         .await
         .err()
         .expect("rejected");
-    assert!(matches!(error, ChannelError::RefreshRejected(_)));
+    assert!(matches!(error, UpstreamError::RefreshRejected(_)));
 }
 
 #[test]
@@ -1071,74 +979,6 @@ fn quota_model_declares_account_and_family_windows() {
         credential(&secret("a"), &Value::Null),
     );
     assert_eq!(dims[1].label.as_deref(), Some("unknown 7d window"));
-}
-
-#[test]
-fn low_priority_waits_for_an_offer_and_frees_only_the_five_hour_window() {
-    let secret = secret("at-1");
-    let marked = |config: &Value, operation: Operation, path: &str| {
-        Claudecode
-            .prepare(PrepareContext {
-                provider: provider(config, None),
-                credential: credential(&secret, &Value::Null),
-                operation: key(operation),
-                request: WireRequest {
-                    path: path.into(),
-                    ..messages_request(
-                        HeaderMap::new(),
-                        json!({"model": "claude-fable-5-1", "messages": []}),
-                    )
-                },
-                endpoint_override: None,
-            })
-            .unwrap()
-            .headers()
-            .get("anthropic-usage-limit")
-            .map(|value| value.to_str().unwrap().to_owned())
-    };
-    let on = json!({"low_priority": true});
-    let off = json!({});
-    for operation in [Operation::GenerateContent, Operation::StreamGenerateContent] {
-        assert_eq!(
-            marked(&on, operation, "/v1/messages").as_deref(),
-            None,
-            "an enabled offer policy does not mark an unoffered request"
-        );
-        assert_eq!(marked(&off, operation, "/v1/messages"), None);
-    }
-    assert_eq!(
-        marked(&on, Operation::CountTokens, "/v1/messages/count_tokens"),
-        None,
-        "the CLI marks only Messages calls"
-    );
-
-    let blocking = |config: &Value| -> Vec<(String, bool)> {
-        Claudecode
-            .quota_model()
-            .unwrap()
-            .dimensions(provider(config, None), credential(&secret, &Value::Null))
-            .into_iter()
-            .map(|d| (d.id, d.blocking))
-            .collect()
-    };
-    assert!(blocking(&off).iter().all(|(_, blocks)| *blocks));
-    assert_eq!(
-        blocking(&on),
-        vec![
-            ("five_hour".into(), false),
-            ("seven_day".into(), true),
-            ("seven_day_fable".into(), true),
-        ],
-        "the server refuses low priority past the weekly limit"
-    );
-    assert_eq!(
-        blocking(&json!({"extended_usage": true})),
-        vec![
-            ("five_hour".into(), false),
-            ("seven_day".into(), false),
-            ("seven_day_fable".into(), true),
-        ]
-    );
 }
 
 #[tokio::test]
@@ -1523,7 +1363,7 @@ fn service_request(method: Method, path: &str, query: Option<&str>, body: &str) 
     headers.insert("x-organization-uuid", HeaderValue::from_static("org-1"));
     headers.insert(
         "user-agent",
-        HeaderValue::from_static("claude-cli/2.1.326 (external, sdk-cli)"),
+        HeaderValue::from_static("claude-cli/2.1.346 (external, sdk-cli)"),
     );
     WireRequest {
         method,
@@ -1610,7 +1450,7 @@ async fn catalog_routes_forward_under_every_view_with_the_cli_identity() {
     assert_eq!(h["authorization"], "Bearer at");
     assert_eq!(h["anthropic-beta"], "oauth-2025-04-20");
     assert_eq!(h["anthropic-version"], "2026-10-21");
-    assert_eq!(h["user-agent"], "claude-cli/2.1.326 (external, sdk-cli)");
+    assert_eq!(h["user-agent"], "claude-cli/2.1.346 (external, sdk-cli)");
     assert_eq!(h["x-app"], "cli");
     assert_eq!(h["cache-control"], "no-cache");
     assert_eq!(h["x-organization-uuid"], "org-1");
@@ -1986,7 +1826,7 @@ async fn key_minting_is_refused_everywhere_and_other_classes_follow_the_view() {
         ))
         .await
         .unwrap_err();
-    assert!(matches!(error, ChannelError::UnsupportedService));
+    assert!(matches!(error, UpstreamError::UnsupportedService));
 }
 
 // ----------------------------------------------------------- magic cache
@@ -2515,6 +2355,7 @@ async fn public_mcp_directories_forward_without_account_credentials() {
         reply(StatusCode::OK, data.clone()),
         reply(StatusCode::OK, data.clone()),
         reply(StatusCode::OK, data.clone()),
+        reply(StatusCode::OK, data.clone()),
     ]);
     let accounts = [account(&config, &s, &client)];
     let member = ScriptCaller::member("m");
@@ -2523,6 +2364,7 @@ async fn public_mcp_directories_forward_without_account_credentials() {
         "/mcp-registry/v0/servers",
         "/api/directory/servers",
         "/api/directory/server-urls",
+        "/api/directory/server-ids",
     ] {
         assert!(services.route(&Method::GET, path).is_some());
         let response = services
@@ -2604,7 +2446,7 @@ fn continued_message_threads_do_not_receive_a_system_prompt() {
                     .to_string()
                     .contains("original instructions")
             );
-            assert!(shaped["system"].to_string().contains("cc_version=2.1.326"));
+            assert!(shaped["system"].to_string().contains("cc_version=2.1.346"));
         }
         assert!(
             shaped["metadata"]["user_id"]

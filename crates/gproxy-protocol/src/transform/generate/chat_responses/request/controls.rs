@@ -140,7 +140,7 @@ pub(super) fn to_responses(
                             })?,
                         )
                         .build();
-                        value.description = format.json_schema.description.clone();
+                        value.description = format.json_schema.description.clone().map(Some);
                         value.strict = format.json_schema.strict;
                         i::TextFormat::JsonSchema(value)
                     }
@@ -201,6 +201,16 @@ pub(super) fn to_chat(
     }
     for (present, field) in [
         (input.background.flatten() == Some(true), "background"),
+        (input.background_options.is_some(), "background_options"),
+        (input.image.is_some(), "image"),
+        (
+            input
+                .storage_routing
+                .as_ref()
+                .and_then(Option::as_ref)
+                .is_some(),
+            "storage_routing",
+        ),
         (
             input
                 .context_management
@@ -248,6 +258,13 @@ pub(super) fn to_chat(
                 report.omitted("reasoning.effort", "Chat has no numeric effort control");
                 None
             }
+            Some(i::ReasoningEffort::Disabled) => {
+                report.omitted(
+                    "reasoning.effort",
+                    "Chat has no disabled (persistent) effort",
+                );
+                None
+            }
             _ => config.effort.map(|v| {
                 v.map(|v| match v {
                     i::ReasoningEffort::None => c::ReasoningEffort::None,
@@ -257,7 +274,9 @@ pub(super) fn to_chat(
                     i::ReasoningEffort::High => c::ReasoningEffort::High,
                     i::ReasoningEffort::Xhigh => c::ReasoningEffort::XHigh,
                     i::ReasoningEffort::Max => c::ReasoningEffort::Max,
-                    i::ReasoningEffort::Numeric(_) => unreachable!(),
+                    i::ReasoningEffort::Numeric(_) | i::ReasoningEffort::Disabled => {
+                        unreachable!()
+                    }
                 })
             }),
         };
@@ -281,7 +300,7 @@ pub(super) fn to_chat(
                 let mut value = c::JsonSchemaFormat::builder(schema.name.clone()).build();
                 value.schema = Some(schema.schema.clone());
                 value.strict = schema.strict;
-                value.description = schema.description.clone();
+                value.description = schema.description.clone().flatten();
                 c::ResponseFormat::JsonSchema(
                     c::JsonSchemaResponseFormat::builder(
                         c::JsonSchemaResponseType::JsonSchema,

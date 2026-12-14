@@ -34,8 +34,9 @@ import { Textarea } from "@/components/ui/textarea"
 import { buildPatch, buildWrite, readValue, type FormField, type FormValues } from "./record-form-values"
 export type { FieldKind, FormField } from "./record-form-values"
 
-function Control({ id, required, invalid, field, values, value, onChange, original }: {
+function Control({ id, required, invalid, field, values, value, onChange, original, multiple }: {
   id: string
+  multiple: boolean
   required: boolean
   invalid: boolean
   original?: Record<string, unknown>
@@ -50,7 +51,7 @@ function Control({ id, required, invalid, field, values, value, onChange, origin
   if (field.kind === "switch") {
     return <Switch id={id} aria-describedby={describedBy} checked={Boolean(value)} onCheckedChange={(next) => onChange(next)} />
   }
-  if (field.kind === "searchable") return <SearchableSelect id={id} aria-required={required} aria-invalid={invalid} aria-describedby={describedBy} label={field.label ?? t(`fields.${field.name}`)} value={String(value)} options={field.choices ?? []} source={typeof field.source === "function" ? field.source(values) : field.source} allowCustom={field.allowCustom} emptyLabel={field.emptyLabel} emptyValue={field.emptyValue} onChange={onChange} />
+  if (field.kind === "searchable") return <SearchableSelect id={id} aria-required={required} aria-invalid={invalid} aria-describedby={describedBy} label={field.label ?? t(`fields.${field.name}`)} value={String(value)} options={field.choices ?? []} source={typeof field.source === "function" ? field.source(values) : field.source} allowCustom={field.allowCustom} emptyLabel={field.emptyLabel} emptyValue={field.emptyValue} multiple={multiple} disabled={field.disabled?.(values)} onChange={onChange} />
   if (field.kind === "select") {
     const choices = field.choices ?? (field.options ?? []).map((option) => ({ value: option, label: t(`values.${option}`) }))
     return (
@@ -97,6 +98,8 @@ type DialogProps = {
   pending?: boolean
   submitDisabled?: boolean
   error?: unknown
+  /** On a create, the rows one submitted body becomes; see `FormField.multiple`. */
+  expand?: (body: Record<string, unknown>) => ReadonlyArray<Record<string, unknown>>
   /** Rendered under the fields, for the one-off controls a family needs. */
   extra?: ReactNode
   extraAfter?: string
@@ -142,15 +145,15 @@ function fullRows(fields: FormField[], breakAfter?: string) {
   return full
 }
 
-function RecordForm({ fields, original, mode, onSubmit, pending, submitDisabled, error, extra, extraAfter, advancedExtra, advancedFields, onOpenChange, columns, inline = false }: DialogProps & { inline?: boolean }) {
+function RecordForm({ fields, original, mode, expand, onSubmit, pending, submitDisabled, error, extra, extraAfter, advancedExtra, advancedFields, onOpenChange, columns, inline = false }: DialogProps & { inline?: boolean }) {
   const { t } = useTranslation()
   const formId = useId()
-  const offered = fields.filter((field) => mode === "create" || !field.createOnly)
   const [values, setValues] = useState<FormValues>(() => {
     const seeded: FormValues = {}
     for (const field of fields) seeded[field.name] = readValue(field, original)
     return seeded
   })
+  const offered = fields.filter((field) => (mode === "create" || !field.createOnly) && !field.hidden?.(values))
 
   const [invalid, setInvalid] = useState<{ name: string; message: string } | null>(null)
   const fail = (field: FormField, message: string) => {
@@ -181,6 +184,11 @@ function RecordForm({ fields, original, mode, onSubmit, pending, submitDisabled,
     onSubmit(body)
   }
 
+  const rows = (() => {
+    if (mode !== "create" || !expand) return 1
+    try { return expand(buildWrite(offered, values)).length } catch { return 1 }
+  })()
+
   const secondary = offered.filter(field => advancedFields?.includes(field.name))
   const primary = offered.filter(field => !advancedFields?.includes(field.name))
   const full = new Set([...fullRows(primary, extra ? extraAfter : undefined), ...fullRows(secondary)])
@@ -189,7 +197,12 @@ function RecordForm({ fields, original, mode, onSubmit, pending, submitDisabled,
     const label = <FieldLabel htmlFor={id}>{field.label ?? t(`fields.${field.name}`)}{field.required && mode === "create" ? <span aria-hidden className="text-destructive"> *</span> : null}</FieldLabel>
     return <Fragment key={field.name}><Field data-field-span={full.has(field.name) ? "full" : undefined} data-invalid={invalid?.name === field.name} orientation={field.kind === "switch" ? "horizontal" : "vertical"}>
       {field.description ? <FieldContent>{label}<FieldDescription id={`${id}-description`}>{field.description}</FieldDescription></FieldContent> : label}
-      <Control id={id} required={!!field.required && mode === "create"} invalid={invalid?.name === field.name} field={field} values={values} original={original} value={values[field.name] ?? ""} onChange={next => { setValues(current => ({ ...current, [field.name]: next })); if (invalid?.name === field.name) setInvalid(null) }} />
+      <Control id={id} required={!!field.required && mode === "create"} invalid={invalid?.name === field.name} field={field} multiple={mode === "create" && !!field.multiple} values={values} original={original} value={values[field.name] ?? ""} onChange={next => { setValues(current => {
+        const updated: FormValues = { ...current, [field.name]: next }
+        // A field this change locks is emptied: it must not carry a value the operator can no longer change.
+        for (const other of fields) if (other.disabled?.(updated) && updated[other.name] !== "") updated[other.name] = ""
+        return updated
+      }); if (invalid?.name === field.name) setInvalid(null) }} />
       {invalid?.name === field.name ? <FieldError id={`${id}-error`}>{invalid.message}</FieldError> : null}
     </Field>{extraAfter === field.name && extra ? <div data-field-span="full">{extra}</div> : null}</Fragment>
   }
@@ -207,6 +220,7 @@ function RecordForm({ fields, original, mode, onSubmit, pending, submitDisabled,
     </FieldGroup></fieldset>
   </form>
   const actions = <>
+    {rows > 1 ? <span className="mr-auto self-center text-sm text-muted-foreground">{t("form.batchCount", { count: rows })}</span> : null}
     {!inline ? <Button variant="outline" disabled={pending} onClick={() => onOpenChange(false)}>{t("actions.cancel")}</Button> : null}
     <Button type="submit" form={formId} disabled={pending || submitDisabled}>{t(mode === "create" ? "actions.create" : "actions.save")}</Button>
   </>

@@ -1,20 +1,25 @@
 //! The `BaseChannel` implementation: the Gemini operations express mode
-//! serves, and how one request is built. Every operation uses the default
-//! HTTP flow; the body is Gemini's own and passes through untouched.
+//! serves, and how one request is built. Every operation is one HTTP
+//! exchange; the body is Gemini's own and passes through untouched, except
+//! for generation that carries a magic tool delivery string.
 
-use super::{ID, VertexExpress, endpoint};
+use super::{ID, VertexExpress, endpoint, models};
 use crate::channel::{
-    BaseChannel, ChannelCapabilities, ChannelDescriptor, ChannelError, ConfigKey, ConfigKeyKind,
-    HOST_CONFIG_KEYS, HeaderAllowlist, LoginMode, PrepareContext, ProviderView, forwardable,
+    BaseChannel, ChannelCapabilities, ChannelDescriptor, HOST_CONFIG_KEYS, HeaderAllowlist,
+    OperationContext, PrepareContext, forwardable,
 };
-use gproxy_protocol::{Dialect, HttpBody, Operation};
+use crate::channels::shared::tool_delivery;
+use gproxy_protocol::{Dialect, HttpBody, Operation, WireResponse};
+use gproxy_upstream::{
+    ConfigKey, ConfigKeyKind, LoginMode, ProviderView, UpstreamError, UpstreamFuture, UpstreamKind,
+};
 
-impl BaseChannel for VertexExpress {
+impl UpstreamKind for VertexExpress {
     fn id(&self) -> &'static str {
         ID
     }
 
-    fn validate_credential_secret(&self, secret: &serde_json::Value) -> Result<(), ChannelError> {
+    fn validate_credential_secret(&self, secret: &serde_json::Value) -> Result<(), UpstreamError> {
         if secret
             .get("api_key")
             .and_then(serde_json::Value::as_str)
@@ -22,17 +27,20 @@ impl BaseChannel for VertexExpress {
         {
             Ok(())
         } else {
-            Err(ChannelError::InvalidConfig(
+            Err(UpstreamError::InvalidConfig(
                 "credential requires a nonempty `api_key`".into(),
             ))
         }
     }
+}
 
+impl BaseChannel for VertexExpress {
     fn descriptor(&self) -> ChannelDescriptor {
         ChannelDescriptor {
             id: ID,
             display_name: "Google Vertex AI Express",
             credential_kinds: vec!["api_key"],
+            login_variants: self.login_variants(),
             login_modes: vec![LoginMode::ApiKey],
             capabilities: ChannelCapabilities::default(),
             config_keys: [ConfigKey::optional(
@@ -43,11 +51,15 @@ impl BaseChannel for VertexExpress {
                 "base_url",
                 ConfigKeyKind::String,
                 "Complete origin, replacing https://aiplatform.googleapis.com. Provider column, not config JSON. Overrides the region-derived origin; Express mode requires no project.",
-            ).with_placeholder(endpoint::DEFAULT_ORIGIN)]
+            ).with_placeholder(endpoint::DEFAULT_ORIGIN), tool_delivery::config_key()]
             .into_iter()
             .chain(HOST_CONFIG_KEYS)
             .collect(),
         }
+    }
+
+    fn local_operations(&self) -> &'static [Operation] {
+        &[Operation::ListModels, Operation::GetModel]
     }
 
     /// Express mode serves Google's own models only, through the Gemini wire.
@@ -55,12 +67,14 @@ impl BaseChannel for VertexExpress {
         match operation {
             Operation::GenerateContent
             | Operation::StreamGenerateContent
-            | Operation::CountTokens => vec![Dialect::Gemini],
+            | Operation::CountTokens
+            | Operation::ListModels
+            | Operation::GetModel => vec![Dialect::Gemini],
             _ => Vec::new(),
         }
     }
 
-    fn prepare(&self, ctx: PrepareContext<'_>) -> Result<http::Request<HttpBody>, ChannelError> {
+    fn prepare(&self, ctx: PrepareContext<'_>) -> Result<http::Request<HttpBody>, UpstreamError> {
         let key = ctx
             .credential
             .secret
@@ -68,7 +82,7 @@ impl BaseChannel for VertexExpress {
             .and_then(serde_json::Value::as_str)
             .map(str::trim)
             .filter(|key| !key.is_empty())
-            .ok_or(ChannelError::InvalidCredential)?;
+            .ok_or(UpstreamError::InvalidCredential)?;
         let location = [
             ctx.credential.metadata.get("location"),
             ctx.credential.secret.get("location"),
@@ -101,6 +115,42 @@ impl BaseChannel for VertexExpress {
         }
         builder
             .body(ctx.request.body)
-            .map_err(|error| ChannelError::InvalidConfig(error.to_string()))
+            .map_err(|error| UpstreamError::InvalidConfig(error.to_string()))
+    }
+
+    fn list_models<'a>(
+        &'a self,
+        context: OperationContext<'a>,
+    ) -> UpstreamFuture<'a, WireResponse<HttpBody>> {
+        Box::pin(async move { models::reply(Operation::ListModels, &context.request.path) })
+    }
+
+    fn get_model<'a>(
+        &'a self,
+        context: OperationContext<'a>,
+    ) -> UpstreamFuture<'a, WireResponse<HttpBody>> {
+        Box::pin(async move { models::reply(Operation::GetModel, &context.request.path) })
+    }
+
+    fn generate_content<'a>(
+        &'a self,
+        context: OperationContext<'a>,
+    ) -> UpstreamFuture<'a, WireResponse<HttpBody>> {
+        Box::pin(tool_delivery::http(
+            self,
+            Operation::GenerateContent,
+            context,
+        ))
+    }
+
+    fn stream_generate_content<'a>(
+        &'a self,
+        context: OperationContext<'a>,
+    ) -> UpstreamFuture<'a, WireResponse<HttpBody>> {
+        Box::pin(tool_delivery::http(
+            self,
+            Operation::StreamGenerateContent,
+            context,
+        ))
     }
 }

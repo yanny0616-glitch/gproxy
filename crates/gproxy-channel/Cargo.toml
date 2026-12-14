@@ -7,21 +7,21 @@ license.workspace = true
 repository.workspace = true
 
 [features]
-schema = ["dep:schemars", "gproxy-protocol/schema"]
+schema = ["dep:schemars", "gproxy-protocol/schema", "gproxy-upstream/schema"]
 default = []
 # Not a channel. `ts-rs` declarations for the descriptor types, so the console
 # that renders a provider form off `BaseChannel::descriptor` is typed against
 # the descriptor itself rather than a hand-written copy. Nothing here exports;
 # `gproxy-sdk`'s export list names these types beside its own DTOs.
-ts = ["dep:ts-rs"]
+ts = ["dep:ts-rs", "gproxy-upstream/ts"]
 
 # Google AI Studio (Gemini API key) upstream: the native Gemini methods and
 # the /v1beta/openai compatibility layer off one origin, SSE and JSON-array
 # streams, usageMetadata metering.
-aistudio = []
+aistudio = ["dep:futures-util"]
 # AI Studio Playground: Google browser cookies, MakerSuite JSPB RPC and a
 # self-hosted WAA proof signer; Gemini generation and model discovery.
-playground = ["dep:base64", "dep:futures-util", "dep:sha1", "dep:web-time"]
+playground = ["dep:base64", "dep:futures-util", "dep:sha1", "dep:sha2", "dep:web-time", "dep:rquickjs", "dep:miniz_oxide", "dep:url", "dep:getrandom", "dep:tokio"]
 # Antigravity (Google account through the Antigravity IDE's Code Assist
 # host): IDE login that discovers the Cloud project and tier, refresh, the
 # Code Assist request envelope, the fetchAvailableModels catalogue and the
@@ -148,6 +148,18 @@ geminicli = [
     "dep:tokio",
     "dep:gloo-timers",
 ]
+# Google AI plan (Google AI Ultra through the Gemini API's per-user quota
+# endpoint): PKCE + OpenID login with a DPoP-bound refresh token (P-256 device
+# key), Interactions over `interactions:createPerUserQuota`, the plan's fixed
+# model list answered locally.
+google_ai_plan = [
+    "dep:base64",
+    "dep:getrandom",
+    "dep:getrandom_v02",
+    "dep:p256",
+    "dep:sha2",
+    "dep:web-time",
+]
 # Grok Build (grok-shell): an xAI account granted through the CLI's device
 # login and used against the Grok Build chat proxy rather than api.x.ai. The
 # Responses body is narrowed to what that proxy accepts, xAI's own media paths
@@ -190,6 +202,11 @@ nvidia = ["dep:futures-util"]
 # Responses and Realtime over a WebSocket, x-ratelimit-* headers and the
 # organization cost report.
 openai = ["dep:futures-util", "dep:web-time"]
+# Factory Droid (api.factory.ai): a Factory API key or the CLI's WorkOS
+# device login, one origin serving Claude Messages, Responses, Chat
+# Completions and a Gemini stream by path, chosen per model, and the
+# /api/billing/limits usage windows.
+factory = ["dep:base64", "dep:futures-util", "dep:getrandom", "dep:time", "dep:web-time"]
 # OpenCode (opencode.ai): two channels, `opencodezen` (pay-as-you-go, device
 # login or a pasted key) and `opencodego` (subscription, a pasted key, the
 # `/usage` windows), three compatible surfaces each and the tool's
@@ -229,7 +246,7 @@ vertex = [
 ]
 # Google Vertex AI Express mode: the Gemini surface with an API key in the
 # query, no project and no region.
-vertexexpress = ["dep:percent-encoding"]
+vertexexpress = ["dep:futures-util", "dep:percent-encoding"]
 # Trae desktop (China and international): PKCE/device-bound refresh, native chat and quota.
 trae = ["dep:base64", "dep:futures-util", "dep:getrandom", "dep:getrandom_v02", "dep:p256", "dep:url", "dep:web-time"]
 # WorkBuddy (Tencent Copilot, `copilot.tencent.com`): a device login through
@@ -258,6 +275,7 @@ futures-util = { workspace = true, optional = true }
 getrandom = { workspace = true, optional = true }
 gproxy-client.workspace = true
 gproxy-protocol.workspace = true
+gproxy-upstream.workspace = true
 http.workspace = true
 hmac = { workspace = true, optional = true }
 miniz_oxide = { workspace = true, optional = true }
@@ -274,7 +292,12 @@ ts-rs = { workspace = true, optional = true }
 web-time = { workspace = true, optional = true }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
-tokio = { workspace = true, features = ["time"], optional = true }
+tokio = { workspace = true, features = ["time", "rt", "sync"], optional = true }
+# QuickJS engine for the AI Studio Playground WAA/BotGuard proof signer. Native
+# only: QuickJS is C and cannot target wasm32-unknown-unknown (no libc), so the
+# playground channel mints proofs in-process on native and is unavailable on the
+# edge/Worker build.
+rquickjs = { version = "0.15", features = ["bindgen"], optional = true }
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 gloo-timers = { workspace = true, optional = true }

@@ -8,8 +8,8 @@ use base64::{
 };
 use serde_json::{Map, Value, json};
 
-use super::request::invalid;
-use crate::channel::ChannelError;
+use super::{request::invalid, schema::lower};
+use gproxy_upstream::UpstreamError;
 
 fn set(array: &mut Vec<Value>, index: usize, value: Value) {
     if !value.is_null() {
@@ -18,17 +18,35 @@ fn set(array: &mut Vec<Value>, index: usize, value: Value) {
     }
 }
 
+/// A request field under its JSON name, or under the proto field name
+/// (`system_instruction`) that Google's API accepts as well.
+fn key<'a>(value: &'a Value, name: &str) -> Option<&'a Value> {
+    value.get(name).or_else(|| {
+        if !name.bytes().any(|c| c.is_ascii_uppercase()) {
+            return None;
+        }
+        let mut snake = String::with_capacity(name.len() + 4);
+        for c in name.chars() {
+            if c.is_ascii_uppercase() {
+                snake.push('_');
+            }
+            snake.push(c.to_ascii_lowercase());
+        }
+        value.get(&snake)
+    })
+}
+
 fn field(array: &mut Vec<Value>, index: usize, value: &Value, name: &str) {
-    if let Some(value) = value.get(name) {
+    if let Some(value) = key(value, name) {
         set(array, index, value.clone());
     }
 }
 
-fn bad_request(message: &str) -> ChannelError {
-    ChannelError::InvalidConfig(format!("Playground request: {message}"))
+fn bad_request(message: &str) -> UpstreamError {
+    UpstreamError::InvalidRequest(format!("Playground: {message}"))
 }
 
-fn base64(value: &Value) -> Result<Value, ChannelError> {
+fn base64(value: &Value) -> Result<Value, UpstreamError> {
     let text = value
         .as_str()
         .ok_or_else(|| bad_request("expected base64 string"))?;
@@ -68,7 +86,7 @@ fn encode_struct(value: &Value) -> Value {
         .collect::<Vec<_>>()])
 }
 
-fn decode_value(value: &Value) -> Result<Value, ChannelError> {
+fn decode_value(value: &Value) -> Result<Value, UpstreamError> {
     let values = value
         .as_array()
         .ok_or_else(|| invalid("invalid protobuf Value"))?;
@@ -95,7 +113,7 @@ fn decode_value(value: &Value) -> Result<Value, ChannelError> {
     Ok(Value::Null)
 }
 
-fn decode_struct(value: &Value) -> Result<Value, ChannelError> {
+fn decode_struct(value: &Value) -> Result<Value, UpstreamError> {
     let mut object = Map::new();
     if let Some(entries) = value.get(0).and_then(Value::as_array) {
         for entry in entries {
@@ -112,7 +130,7 @@ fn decode_struct(value: &Value) -> Result<Value, ChannelError> {
     Ok(object.into())
 }
 
-fn schema(value: &Value) -> Result<Value, ChannelError> {
+fn schema(value: &Value) -> Result<Value, UpstreamError> {
     let mut out = vec![];
     if let Some(kind) = value.get("type").and_then(Value::as_str) {
         let kind = match kind.to_ascii_uppercase().as_str() {
@@ -157,7 +175,7 @@ fn schema(value: &Value) -> Result<Value, ChannelError> {
                 properties
                     .iter()
                     .map(|(key, value)| Ok(json!([key, schema(value)?])))
-                    .collect::<Result<_, ChannelError>>()?,
+                    .collect::<Result<_, UpstreamError>>()?,
             ),
         );
     }
@@ -184,26 +202,25 @@ fn schema(value: &Value) -> Result<Value, ChannelError> {
     Ok(out.into())
 }
 
-fn part(value: &Value) -> Result<Value, ChannelError> {
+fn part(value: &Value) -> Result<Value, UpstreamError> {
     let mut out = vec![];
     field(&mut out, 1, value, "text");
-    if let Some(data) = value.get("inlineData") {
-        let mime = data
-            .get("mimeType")
+    if let Some(data) = key(value, "inlineData") {
+        let mime = key(data, "mimeType")
             .and_then(Value::as_str)
             .ok_or_else(|| bad_request("inlineData requires mimeType"))?;
         set(&mut out, 2, json!([mime, base64(&data["data"])?]));
     }
-    for (name, index, key) in [
+    for (name, index, body) in [
         ("functionCall", 10, "args"),
         ("functionResponse", 11, "response"),
     ] {
-        if let Some(call) = value.get(name) {
+        if let Some(call) = key(value, name) {
             let name = call
                 .get("name")
                 .and_then(Value::as_str)
                 .ok_or_else(|| bad_request("function part requires name"))?;
-            let body = call.get(key).cloned().unwrap_or_else(|| json!({}));
+            let body = call.get(body).cloned().unwrap_or_else(|| json!({}));
             if !body.is_object() {
                 return Err(bad_request(
                     "function arguments and responses must be objects",
@@ -214,16 +231,16 @@ fn part(value: &Value) -> Result<Value, ChannelError> {
             set(&mut out, index, call_wire.into());
         }
     }
-    if value.get("fileData").is_some() {
+    if key(value, "fileData").is_some() {
         return Err(bad_request("fileData is not supported; use inlineData"));
     }
-    if let Some(code) = value.get("executableCode") {
+    if let Some(code) = key(value, "executableCode") {
         if code["language"].as_str() != Some("PYTHON") {
             return Err(bad_request("unsupported executableCode language"));
         }
         set(&mut out, 7, json!([1, code["code"]]));
     }
-    if let Some(result) = value.get("codeExecutionResult") {
+    if let Some(result) = key(value, "codeExecutionResult") {
         let outcome = match result["outcome"].as_str() {
             Some("OUTCOME_OK") => 1,
             Some("OUTCOME_FAILED") => 2,
@@ -233,7 +250,7 @@ fn part(value: &Value) -> Result<Value, ChannelError> {
         set(&mut out, 8, json!([outcome, result["output"]]));
     }
     field(&mut out, 12, value, "thought");
-    if let Some(signature) = value.get("thoughtSignature") {
+    if let Some(signature) = key(value, "thoughtSignature") {
         set(&mut out, 14, base64(signature)?);
     }
     if out.is_empty() {
@@ -242,7 +259,7 @@ fn part(value: &Value) -> Result<Value, ChannelError> {
     Ok(out.into())
 }
 
-fn content(value: &Value, default_role: &str) -> Result<Value, ChannelError> {
+fn content(value: &Value, default_role: &str) -> Result<Value, UpstreamError> {
     let parts = value
         .get("parts")
         .and_then(Value::as_array)
@@ -256,11 +273,8 @@ fn content(value: &Value, default_role: &str) -> Result<Value, ChannelError> {
     ]))
 }
 
-fn generation_config(value: &Value) -> Result<Value, ChannelError> {
-    if value
-        .get("candidateCount")
-        .is_some_and(|count| count.as_u64() != Some(1))
-    {
+fn generation_config(value: &Value) -> Result<Value, UpstreamError> {
+    if key(value, "candidateCount").is_some_and(|count| count.as_u64() != Some(1)) {
         return Err(bad_request(
             "Playground currently supports one candidate per request",
         ));
@@ -281,15 +295,15 @@ fn generation_config(value: &Value) -> Result<Value, ChannelError> {
     ] {
         field(&mut out, index, value, name);
     }
-    if let Some(schema_value) = value.get("responseSchema") {
+    // The wire has one schema slot; a JSON Schema is lowered into it.
+    if let Some(json_schema) =
+        key(value, "responseJsonSchema").or_else(|| key(value, "_responseJsonSchema"))
+    {
+        set(&mut out, 8, schema(&lower(json_schema))?);
+    } else if let Some(schema_value) = key(value, "responseSchema") {
         set(&mut out, 8, schema(schema_value)?);
     }
-    if value.get("responseJsonSchema").is_some() {
-        return Err(bad_request(
-            "use responseSchema instead of responseJsonSchema",
-        ));
-    }
-    if let Some(modalities) = value.get("responseModalities").and_then(Value::as_array) {
+    if let Some(modalities) = key(value, "responseModalities").and_then(Value::as_array) {
         let modes = modalities
             .iter()
             .map(|value| match value.as_str() {
@@ -301,13 +315,13 @@ fn generation_config(value: &Value) -> Result<Value, ChannelError> {
             .collect::<Result<Vec<_>, _>>()?;
         set(&mut out, 14, modes.into());
     }
-    if let Some(thinking) = value.get("thinkingConfig") {
+    if let Some(thinking) = key(value, "thinkingConfig") {
         let mut config = vec![];
-        if let Some(include) = thinking.get("includeThoughts").and_then(Value::as_bool) {
+        if let Some(include) = key(thinking, "includeThoughts").and_then(Value::as_bool) {
             set(&mut config, 0, u8::from(include).into());
         }
         field(&mut config, 1, thinking, "thinkingBudget");
-        if let Some(level) = thinking.get("thinkingLevel").and_then(Value::as_str) {
+        if let Some(level) = key(thinking, "thinkingLevel").and_then(Value::as_str) {
             let level = match level.to_ascii_uppercase().as_str() {
                 "MINIMAL" => 4,
                 "LOW" => 1,
@@ -319,14 +333,14 @@ fn generation_config(value: &Value) -> Result<Value, ChannelError> {
         }
         set(&mut out, 16, config.into());
     }
-    if let Some(image) = value.get("imageConfig") {
+    if let Some(image) = key(value, "imageConfig") {
         let mut config = vec![];
         field(&mut config, 0, image, "aspectRatio");
         field(&mut config, 1, image, "imageSize");
         set(&mut out, 26, config.into());
     }
     for name in ["speechConfig", "videoConfig", "mediaResolution"] {
-        if value.get(name).is_some() {
+        if key(value, name).is_some() {
             return Err(bad_request(
                 "speechConfig, videoConfig and mediaResolution are not supported yet",
             ));
@@ -335,7 +349,7 @@ fn generation_config(value: &Value) -> Result<Value, ChannelError> {
     Ok(out.into())
 }
 
-pub(super) fn encode(model: &str, value: &Value, timezone: &str) -> Result<Value, ChannelError> {
+pub(super) fn encode(model: &str, value: &Value, timezone: &str) -> Result<Value, UpstreamError> {
     let contents = value
         .get("contents")
         .and_then(Value::as_array)
@@ -349,7 +363,7 @@ pub(super) fn encode(model: &str, value: &Value, timezone: &str) -> Result<Value
                 .collect::<Result<_, _>>()?,
         ),
     ];
-    if let Some(settings) = value.get("safetySettings").and_then(Value::as_array) {
+    if let Some(settings) = key(value, "safetySettings").and_then(Value::as_array) {
         let safety = settings
             .iter()
             .map(|setting| {
@@ -358,6 +372,7 @@ pub(super) fn encode(model: &str, value: &Value, timezone: &str) -> Result<Value
                     Some("HARM_CATEGORY_HATE_SPEECH") => 8,
                     Some("HARM_CATEGORY_SEXUALLY_EXPLICIT") => 9,
                     Some("HARM_CATEGORY_DANGEROUS_CONTENT") => 10,
+                    Some("HARM_CATEGORY_CIVIC_INTEGRITY") => 11,
                     _ => return Err(bad_request("unsupported safety category")),
                 };
                 let threshold = match setting["threshold"].as_str() {
@@ -374,17 +389,26 @@ pub(super) fn encode(model: &str, value: &Value, timezone: &str) -> Result<Value
             .collect::<Result<Vec<_>, _>>()?;
         set(&mut out, 2, safety.into());
     }
-    if let Some(config) = value.get("generationConfig") {
+    if let Some(config) = key(value, "generationConfig") {
         set(&mut out, 3, generation_config(config)?);
     }
-    if let Some(system) = value.get("systemInstruction") {
+    if let Some(system) = key(value, "systemInstruction") {
         set(&mut out, 5, content(system, "user")?);
     }
+    // The calling mode has no known slot on this wire. `NONE` is honoured by
+    // leaving the declarations out; every other mode runs as the default
+    // `AUTO`, so a forced call is only a request the model may decline.
+    let no_calls = key(value, "toolConfig")
+        .and_then(|config| key(config, "functionCallingConfig"))
+        .and_then(|config| config.get("mode"))
+        .and_then(Value::as_str)
+        .is_some_and(|mode| mode.eq_ignore_ascii_case("NONE"));
     if let Some(tools) = value.get("tools").and_then(Value::as_array) {
         let mut encoded = vec![];
         for tool in tools {
             let mut item = vec![];
-            if let Some(declarations) = tool.get("functionDeclarations").and_then(Value::as_array) {
+            let declarations = key(tool, "functionDeclarations").and_then(Value::as_array);
+            if let Some(declarations) = declarations.filter(|_| !no_calls) {
                 let functions = declarations
                     .iter()
                     .map(|declaration| {
@@ -394,38 +418,58 @@ pub(super) fn encode(model: &str, value: &Value, timezone: &str) -> Result<Value
                             .ok_or_else(|| bad_request("function declaration requires name"))?;
                         let mut function = vec![name.into()];
                         field(&mut function, 1, declaration, "description");
-                        if let Some(parameters) = declaration.get("parameters") {
+                        if let Some(json_schema) = key(declaration, "parametersJsonSchema") {
+                            set(&mut function, 2, schema(&lower(json_schema))?);
+                        } else if let Some(parameters) = declaration.get("parameters") {
                             set(&mut function, 2, schema(parameters)?);
                         }
-                        if declaration.get("parametersJsonSchema").is_some() {
-                            return Err(bad_request(
-                                "use function parameters instead of parametersJsonSchema",
-                            ));
-                        }
-                        Ok(Value::Array(function))
+                        Ok::<_, UpstreamError>(Value::Array(function))
                     })
                     .collect::<Result<Vec<_>, _>>()?;
                 set(&mut item, 1, functions.into());
             }
             for (name, index) in [("codeExecution", 0), ("urlContext", 7), ("googleMaps", 10)] {
-                if tool.get(name).is_some() {
+                if key(tool, name).is_some() {
                     set(&mut item, index, json!([]));
                 }
             }
-            if tool.get("googleSearch").is_some() {
-                set(&mut item, 3, json!([null, [[]]]));
+            // AI Studio has one search tool; the older retrieval tool of the
+            // public API selects it too, without its dynamic threshold. An
+            // image model may ask for image search with or instead of web.
+            if let Some(search) =
+                key(tool, "googleSearch").or_else(|| key(tool, "googleSearchRetrieval"))
+            {
+                let types = key(search, "searchTypes");
+                let asks = |name| types.and_then(|types| key(types, name)).is_some();
+                let kinds = match (asks("webSearch"), asks("imageSearch")) {
+                    (true, true) => json!([[], []]),
+                    (false, true) => json!([null, []]),
+                    _ => json!([[]]),
+                };
+                set(&mut item, 3, json!([null, kinds]));
             }
             if item.is_empty() {
-                return Err(bad_request("unsupported tool"));
+                if no_calls && declarations.is_some() {
+                    continue;
+                }
+                let names = tool
+                    .as_object()
+                    .map(|tool| {
+                        tool.keys()
+                            .map(String::as_str)
+                            .collect::<Vec<_>>()
+                            .join(", ")
+                    })
+                    .unwrap_or_default();
+                return Err(bad_request(&format!("unsupported tool `{names}`")));
             }
             encoded.push(item);
         }
-        set(&mut out, 6, json!(encoded));
+        if !encoded.is_empty() {
+            set(&mut out, 6, json!(encoded));
+        }
     }
-    if value.get("toolConfig").is_some() {
-        return Err(bad_request("toolConfig is not supported yet"));
-    }
-    if value.get("cachedContent").is_some() {
+    if key(value, "cachedContent").is_some() {
         return Err(bad_request("cachedContent is not supported"));
     }
     set(&mut out, 13, json!([[null, null, timezone]]));
@@ -455,7 +499,7 @@ pub(super) fn prompt(wire: &Value) -> String {
         .join(" ")
 }
 
-fn decode_part(part: &Value) -> Result<Value, ChannelError> {
+fn decode_part(part: &Value) -> Result<Value, UpstreamError> {
     let mut out = Map::new();
     if let Some(text) = part.get(1).and_then(Value::as_str) {
         out.insert("text".into(), text.into());
@@ -510,7 +554,9 @@ fn decode_part(part: &Value) -> Result<Value, ChannelError> {
     Ok(out.into())
 }
 
-pub(super) fn response(value: &Value, model: &str) -> Result<Value, ChannelError> {
+/// `None` for an element that carries no content, such as the timing trailer
+/// `[null,null,null,["<micros>",n,n]]` Google appends after the last chunk.
+pub(super) fn response(value: &Value, model: &str) -> Result<Option<Value>, UpstreamError> {
     let mut out = Map::new();
     out.insert(
         "modelVersion".into(),
@@ -529,7 +575,7 @@ pub(super) fn response(value: &Value, model: &str) -> Result<Value, ChannelError
                 out.insert("finishReason".into(),reason.into());
             }
             Ok(Value::Object(out))
-        }).collect::<Result<Vec<_>,ChannelError>>()?;
+        }).collect::<Result<Vec<_>,UpstreamError>>()?;
         out.insert("candidates".into(), candidates.into());
     }
     if let Some(usage) = value.get(2).and_then(Value::as_array) {
@@ -553,12 +599,12 @@ pub(super) fn response(value: &Value, model: &str) -> Result<Value, ChannelError
         out.insert("responseId".into(), id.into());
     }
     if !out.contains_key("candidates") && !out.contains_key("usageMetadata") {
-        return Err(invalid("unrecognized GenerateContent response"));
+        return Ok(None);
     }
-    Ok(out.into())
+    Ok(Some(out.into()))
 }
 
-pub(super) fn models(value: &Value) -> Result<Vec<Value>, ChannelError> {
+pub(super) fn models(value: &Value) -> Result<Vec<Value>, UpstreamError> {
     let models = value
         .get(0)
         .and_then(Value::as_array)

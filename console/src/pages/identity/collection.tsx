@@ -41,7 +41,9 @@ const GROUP_SIZE = 500
 export type CollectionProps<D, W, P> = {
   /** The nav id: `nav.<id>` names it, `description.<id>` explains it. */
   id: string
-  renderForm?: (props: { open: boolean; onOpenChange: (open: boolean) => void; original?: D; onSubmit: (body: Record<string, unknown>) => void; pending: boolean; error: unknown }) => ReactNode
+  renderForm?: (props: { open: boolean; onOpenChange: (open: boolean) => void; original?: D; onSubmit: (body: Record<string, unknown>) => void; pending: boolean; error: unknown; expand?: CollectionProps<D, W, P>["expand"] }) => ReactNode
+  /** A create that picks several values becomes these rows, written in one batch. */
+  expand?: (body: Record<string, unknown>) => ReadonlyArray<Record<string, unknown>>
   embedded?: boolean
   paginate?: boolean
   family: Family<D, W, P> & { batch?: (items: BatchItem<W, P>[]) => Promise<(D | null)[]> }
@@ -56,6 +58,8 @@ export type CollectionProps<D, W, P> = {
   searchable?: boolean
   /** Paginate users, each a group holding its own rows under this filter. */
   groupByOwner?: "userId" | "ownerUserId"
+  /** Every row names a user or a key, so there is no group for everyone. */
+  subjectRequired?: boolean
   /** Filters held constant for this page, e.g. a parent id. */
   filter?: ListFilter
   /** Row actions this family has and the others do not. */
@@ -80,8 +84,8 @@ export type CollectionProps<D, W, P> = {
 }
 
 export function CollectionPage<D, W, P>({
-  id, family, columns, fields, rowId, rowLabel, searchable, groupByOwner, filter, embedded = false,
-  rowActions, onOpen, onEdit, toolbar, renderList, deletable = true, batchRemoval, rowDeletable = deletable, creatable = true, onCreated, create, renderForm, createLabel, paginate = true, batchEnabled = fields.some(field => field.name === "enabled"),
+  id, family, columns, fields, rowId, rowLabel, searchable, groupByOwner, subjectRequired = false, filter, embedded = false,
+  rowActions, onOpen, onEdit, toolbar, renderList, deletable = true, batchRemoval, rowDeletable = deletable, creatable = true, onCreated, create, expand, renderForm, createLabel, paginate = true, batchEnabled = fields.some(field => field.name === "enabled"),
 }: CollectionProps<D, W, P>) {
   const { t } = useTranslation()
   const client = useQueryClient()
@@ -109,15 +113,17 @@ export function CollectionPage<D, W, P>({
   // A rule that names neither a user nor a key covers everyone and belongs to
   // no user's group, so it gets a group of its own ahead of theirs.
   const everyoneRequest: ListFilter = { ...filter, everyone: true, pageSize: GROUP_SIZE }
-  const everyone = useQuery({ queryKey: ["admin", family.path, everyoneRequest, true] as const, queryFn: () => family.list(everyoneRequest), enabled: groupByOwner === "ownerUserId" })
-  const showEveryone = groupByOwner === "ownerUserId" && page === 1 && !search.trim() && !!everyone.data?.total
+  const everyone = useQuery({ queryKey: ["admin", family.path, everyoneRequest, true] as const, queryFn: () => family.list(everyoneRequest), enabled: groupByOwner === "ownerUserId" && !subjectRequired })
+  const showEveryone = groupByOwner === "ownerUserId" && !subjectRequired && page === 1 && !search.trim() && !!everyone.data?.total
   const total = (groupByOwner ? owners.data?.total : list.data?.total) ?? 0
   if (paginate && (groupByOwner ? owners.data : list.data) && page > Math.max(1, Math.ceil(total / pageSize))) setPage(Math.max(1, Math.ceil(total / pageSize)))
   const loadedRows = groupByOwner ? [...(showEveryone ? everyone.data?.items ?? [] : []), ...groups.flatMap(group => group.data?.items ?? [])] : list.data?.items ?? []
   const invalidate = () => invalidateConfiguration(client, family.path)
 
   const created = useMutation({
-    mutationFn: (body: Record<string, unknown>) => (create ?? ((value) => family.create(value as W)))(body),
+    mutationFn: (body: Record<string, unknown>) => expand && family.batch
+      ? family.batch(expand(body).map(row => ({ create: row as W })))
+      : (create ?? ((value) => family.create(value as W)))(body),
     onSuccess: (value) => {
       setCreating(false)
       void invalidate()
@@ -224,10 +230,11 @@ export function CollectionPage<D, W, P>({
         </div>
       </QueryState>
 
-      {creating ? (renderForm ? renderForm({ open: creating, onOpenChange: setCreating, onSubmit: (body) => created.mutate(body), pending: created.isPending, error: created.error }) : <RecordDialog
+      {creating ? (renderForm ? renderForm({ open: creating, onOpenChange: setCreating, onSubmit: (body) => created.mutate(body), pending: created.isPending, error: created.error, expand }) : <RecordDialog
         open={creating}
         onOpenChange={setCreating}
         mode="create"
+        expand={expand}
         title={createLabel ?? t(`create.${id}`)}
         fields={fields}
         onSubmit={(body) => created.mutate(body)}

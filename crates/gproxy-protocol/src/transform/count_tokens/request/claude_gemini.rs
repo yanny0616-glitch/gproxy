@@ -88,6 +88,14 @@ pub fn claude_to_gemini(
     if input.cache_control.is_some() {
         report.omitted("cache_control", "Gemini count has no Claude cache marker");
     }
+    for (present, field) in [
+        (input.billing_policy.is_some(), "billing_policy"),
+        (input.compaction.is_some(), "compaction"),
+    ] {
+        if present {
+            report.omitted(field, "field has no target representation");
+        }
+    }
     let system = (!system.is_empty()).then(|| g::Content::builder().parts(system).build());
     let output = super::gemini_target(model, contents, system, tools, choice, config);
     *flow = ids;
@@ -147,8 +155,7 @@ pub fn gemini_to_claude(
             }));
             continue;
         }
-        out.messages
-            .push(cc::Message::builder(role, cc::MessageContent::Blocks(blocks)).build());
+        pair::history::push(&mut out.messages, role, blocks, &mut report);
     }
     if !system.is_empty() {
         out.system = Some(c::SystemPrompt::Blocks(system));
@@ -200,7 +207,8 @@ fn to_gemini_config(
             c::Effort::Low => Some(g::ThinkingLevel::Low),
             c::Effort::Medium => Some(g::ThinkingLevel::Medium),
             c::Effort::High => Some(g::ThinkingLevel::High),
-            c::Effort::Xhigh | c::Effort::Max => None,
+            c::Effort::Xhigh => Some(g::ThinkingLevel::Xhigh),
+            c::Effort::Max => None,
         };
         if let Some(level) = level {
             out.thinking_config
@@ -242,6 +250,7 @@ fn to_claude_config(
                 g::ThinkingLevel::Low => c::Effort::Low,
                 g::ThinkingLevel::Medium => c::Effort::Medium,
                 g::ThinkingLevel::High => c::Effort::High,
+                g::ThinkingLevel::Xhigh => c::Effort::Xhigh,
                 g::ThinkingLevel::Minimal | g::ThinkingLevel::Unspecified => {
                     return Err(TransformError::unsupported(
                         "thinking_level",
@@ -275,7 +284,10 @@ fn to_claude_config(
         .cloned()
         .or_else(|| typed.map(|v| serde_json::Value::Object(v.value)));
     if let Some(schema) = schema {
-        out.output_format =
+        let config = out
+            .output_config
+            .get_or_insert_with(|| c::OutputConfig::builder().build());
+        config.format =
             Some(c::JsonOutputFormat::builder(c::JsonOutputFormatType::JsonSchema, schema).build());
     }
     report.omitted(

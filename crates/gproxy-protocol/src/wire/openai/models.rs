@@ -176,6 +176,8 @@ pub struct Model {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub supports_search_tool: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub deferred_message_user_tools: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub supports_experimental_context: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub use_responses_lite: Option<bool>,
@@ -204,6 +206,12 @@ pub struct Model {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub multi_agent_reasoning_effort: Option<ModelReasoningEffort>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub multi_agent_tools_in_code_mode: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub code_mode_all_tools_schema: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub compress_skill_paths: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub base_instructions: Option<String>,
     // Fields also advertised by the bundled Codex catalog.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -214,6 +222,10 @@ pub struct Model {
     pub supports_reasoning_summaries: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub requires_sandboxed_review: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub allow_only_codex_cloud_agent_orchestrator: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub allow_only_chatgpt_workspace_executor: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub available_in_plans: Option<Vec<String>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -279,6 +291,8 @@ where
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct ModelMessages {
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub persistent_turn_budget: Option<PersistentTurnBudget>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub apps: Option<AppsMessages>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub plugins: Option<PluginMessages>,
@@ -308,6 +322,23 @@ pub struct ModelMessages {
     pub guardian_v2: Option<GuardianV2ModelConfig>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub confirmation_policies: Option<ConfirmationPolicies>,
+    #[serde(default, flatten, skip_serializing_if = "serde_json::Map::is_empty")]
+    pub rest: Rest,
+}
+
+/// Time budget for one root Persistent turn (`openai_models.rs`
+/// `PersistentTurnBudget`); `{{ deadline }}` in the template expands to a UTC
+/// timestamp on the client.
+#[derive(
+    Debug, Clone, PartialEq, Eq, Serialize, Deserialize, gproxy_protocol_macros::DeclaredFields,
+)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+pub struct PersistentTurnBudget {
+    pub instructions: String,
+    pub deadline_template: String,
+    pub budget_seconds: u32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub refresh_interval_seconds: Option<u32>,
     #[serde(default, flatten, skip_serializing_if = "serde_json::Map::is_empty")]
     pub rest: Rest,
 }
@@ -356,9 +387,13 @@ pub struct ToolMessages {
     pub functions_namespace_functions_description_prefixes:
         Option<std::collections::BTreeMap<String, String>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub description_prefix_budget_bytes: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub indirect_description_prefixes: Option<IndirectDescriptionPrefixes>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub send_user_message_async: Option<ToolMessage>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub send_message_to_user_async: Option<ToolMessage>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub multi_agent: Option<MultiAgentToolMessages>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -383,6 +418,8 @@ pub struct ToolMessages {
 pub struct IndirectDescriptionPrefixes {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub namespaces: Option<std::collections::BTreeMap<String, String>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub builtin_tool_namespaces: Option<std::collections::BTreeMap<String, String>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub mcp_servers: Option<std::collections::BTreeMap<String, String>>,
     #[serde(default, flatten, skip_serializing_if = "serde_json::Map::is_empty")]
@@ -431,6 +468,8 @@ pub struct MultiAgentToolMessages {
     pub wait_agent: Option<ToolMessage>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub interrupt_agent: Option<ToolMessage>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stop_agent: Option<ToolMessage>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub list_agents: Option<ToolMessage>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -573,6 +612,8 @@ pub struct ApprovalMessages {
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct CollaborationModeMessages {
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub initial: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub default: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub plan: Option<String>,
@@ -592,6 +633,8 @@ pub struct CollaborationModeMessages {
 )]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct AutoReviewMessages {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub deny_threshold_basis_points: Option<u16>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub policy: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]

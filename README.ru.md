@@ -9,9 +9,9 @@
 
 [Документация](https://gproxy.leenhawk.com/ru/) · [Загрузки](https://github.com/LeenHawk/gproxy/releases) · [Обсуждения](https://github.com/LeenHawk/gproxy/discussions) · [Поддержать](https://github.com/sponsors/LeenHawk)
 
-<a href="https://deploy.workers.cloudflare.com/?url=https%3A%2F%2Fgithub.com%2FLeenHawk%2Fgproxy%2Ftree%2Fdev%2Fdeploy%2Fcloudflare-button"><img src="https://deploy.workers.cloudflare.com/button" alt="Deploy to Cloudflare" height="32"></a>
-<a href="https://app.netlify.com/start/deploy?repository=https%3A%2F%2Fgithub.com%2FLeenHawk%2Fgproxy&branch=dev&create_from_path=deploy%2Fserverless"><img src="https://www.netlify.com/img/deploy/button.svg" alt="Deploy to Netlify" height="32"></a>
-<a href="https://vercel.com/new/clone?repository-url=https%3A%2F%2Fgithub.com%2FLeenHawk%2Fgproxy%2Ftree%2Fdev%2Fdeploy%2Fserverless&project-name=gproxy&repository-name=gproxy&env=GPROXY_ADMIN_PASSWORD%2CGPROXY_MASTER_KEY&products=%5B%7B%22type%22%3A%22integration%22%2C%22group%22%3A%22postgres%22%2C%22protocol%22%3A%22storage%22%7D%5D"><img src="https://vercel.com/button" alt="Deploy with Vercel" height="32"></a>
+<a href="https://deploy.workers.cloudflare.com/?url=https%3A%2F%2Fgithub.com%2FLeenHawk%2Fgproxy%2Ftree%2Fmain%2Fdeploy%2Flite%2Fcloudflare"><img src="https://deploy.workers.cloudflare.com/button" alt="Deploy to Cloudflare" height="32"></a>
+<a href="https://app.netlify.com/start/deploy?repository=https%3A%2F%2Fgithub.com%2FLeenHawk%2Fgproxy&branch=main&create_from_path=deploy%2Flite%2Fnetlify"><img src="https://www.netlify.com/img/deploy/button.svg" alt="Deploy to Netlify" height="32"></a>
+<a href="https://vercel.com/new/clone?repository-url=https%3A%2F%2Fgithub.com%2FLeenHawk%2Fgproxy%2Ftree%2Fmain%2Fdeploy%2Flite%2Fvercel&project-name=gproxy-lite&repository-name=gproxy-lite&env=GPROXY_LITE_CONFIG,CRON_SECRET&products=%5B%7B%22type%22%3A%22integration%22%2C%22protocol%22%3A%22storage%22%2C%22productSlug%22%3A%22upstash-kv%22%2C%22integrationSlug%22%3A%22upstash%22%7D%5D"><img src="https://vercel.com/button" alt="Deploy with Vercel" height="32"></a>
 <a href="https://render.com/deploy?repo=https%3A%2F%2Fgithub.com%2FLeenHawk%2Fgproxy%2Ftree%2Fdev"><img src="https://render.com/images/deploy-to-render-button.svg" alt="Deploy to Render" height="32"></a>
 <a href="https://heroku.com/deploy?template=https%3A%2F%2Fgithub.com%2FLeenHawk%2Fgproxy%2Ftree%2Fdev"><img src="https://www.herokucdn.com/deploy/button.svg" alt="Deploy to Heroku" height="32"></a>
 
@@ -38,8 +38,7 @@ OAuth-вход от подписок вроде Claude Code или Codex, cookie
   сбой, запрос уходит на следующую, а клиенту знать об этом не нужно.
 - Клиент понимает только формат OpenAI, а провайдер — Claude или Gemini, или
   наоборот.
-- Шлюз должен постоянно работать на сервере, NAS, в контейнере или на
-  Cloudflare Workers.
+- Шлюз должен постоянно работать на сервере, NAS или в контейнере.
 
 Если нужно только переключать модели для Claude Code или Codex на своём
 компьютере, проще взять настольный переключатель.
@@ -131,12 +130,9 @@ DeepSeek, GLM, Kimi, MiniMax, DashScope, Volcengine, xAI, NVIDIA NIM и друг
 - Контейнер.
 - Настольное и мобильное приложение со встроенной консолью и мастером
   настройки.
-- Cloudflare Worker или функция Netlify / Vercel с тем же набором каналов, что
-  и в обычной сборке.
 - Библиотека для Rust: шлюз встраивается в вашу программу через `gproxy-sdk`.
 
-База данных — SQLite, PostgreSQL или MySQL, а на Cloudflare — D1 или
-libSQL/Turso.
+База данных — SQLite, PostgreSQL или MySQL.
 
 ## Установка
 
@@ -156,6 +152,15 @@ irm https://gproxy.leenhawk.com/install.ps1 | iex
 (каталог данных, порт, пароль администратора) и может зарегистрировать фоновую
 службу. Параметры смотрите в `--help`; например, `--edition headless`
 устанавливает сборку без веб-консоли.
+
+На macOS и Linux можно установить через [Homebrew](https://github.com/LeenHawk/homebrew-tap):
+
+```sh
+brew install leenhawk/tap/gproxy                  # или gproxy-headless
+brew install --cask leenhawk/tap/gproxy-desktop   # приложение, только macOS
+```
+
+`brew services start gproxy` запускает его в фоне.
 
 Пакеты можно скачать и вручную со страницы
 [Releases](https://github.com/LeenHawk/gproxy/releases/latest). В каждом выпуске
@@ -223,23 +228,27 @@ Gemini (`/v1beta/models/fast:generateContent`). Пошагово всё это �
 
 ## Размещение на платформах
 
-Кнопки развёртывания в начале страницы используют описанные здесь шаблоны. Шаблоны для
-Cloudflare, Netlify и Vercel разворачивают готовую сборку последней
-стабильной версии, ничего не компилируя. Cloudflare использует D1 или
-libSQL/Turso, две другие платформы — PostgreSQL. Render и Heroku запускают
-обычный исполняемый файл в небольшом контейнере, тоже с PostgreSQL.
+Кнопки Render и Heroku в начале страницы запускают обычный исполняемый файл
+в небольшом контейнере с PostgreSQL.
 
 При развёртывании понадобятся пароль администратора и мастер-ключ. Сначала
-прочитайте [Размещение на платформах](https://gproxy.leenhawk.com/ru/deployment/edge)
-и [Docker, Render и Heroku](https://gproxy.leenhawk.com/ru/deployment/containers):
+прочитайте [Docker, Render и Heroku](https://gproxy.leenhawk.com/ru/deployment/containers):
 там описаны выбор базы данных, стоимость тарифов и ограничения каждой
-платформы (например, на Netlify нет WebSocket).
+платформы.
+
+На Cloudflare Workers, Netlify и Vercel вместо него работает `gproxy-lite`:
+движок для одного арендатора с одним ключом доступа и без базы данных,
+построенный на тех же каналах и том же преобразовании протоколов. Их кнопки
+развёртывают шаблоны из `deploy/lite` с готовым движком из выпуска `staging`,
+который следует за `main`; ничего не компилируется. При развёртывании
+понадобится `GPROXY_LITE_CONFIG` (JSON с настройками). См.
+[Cloudflare Workers, Netlify и Vercel](https://gproxy.leenhawk.com/ru/deployment/lite).
 
 ## Обновление с v3
 
 Остановите v3 и сделайте резервную копию базы данных, мастер-ключа и
 конфигурации запуска. Затем запустите v4 с той же конфигурацией. Базы SQLite,
-PostgreSQL, MySQL и D1 переносятся при первом запуске; учётные записи, пароли,
+PostgreSQL и MySQL переносятся при первом запуске; учётные записи, пароли,
 API-ключи и история использования сохраняются, а всё, что не удалось
 перенести, попадает в отчёт о миграции. Не подключайте v3 и v4 к одной базе
 одновременно. Подробности — в разделе
@@ -285,7 +294,7 @@ pnpm --dir console build
 cargo run -p gproxy -- serve
 ```
 
-Сборка без консоли, настольного приложения и пакета для Workers, а также
+Сборка headless-версии и настольного приложения, а также
 проверки, которые выполняет CI, описаны в разделе [Сборка из исходного
 кода](https://gproxy.leenhawk.com/ru/development/building). Участникам стоит
 прочитать [CONTRIBUTING.md](CONTRIBUTING.md) и
@@ -312,11 +321,11 @@ GPROXY распространяется по лицензии GNU Affero General
 
 ## Инструменты разработки
 
-[![JetBrains logo](https://resources.jetbrains.com/storage/products/company/brand/logos/jetbrains.svg)](https://jb.gg/OpenSource)
-
-[![Deploys by Netlify](https://www.netlify.com/assets/badges/netlify-badge-color-accent.svg)](https://www.netlify.com)
-
-<a href="https://www.fastly.com/"><img src=".github/readme/fastly.png" alt="Fastly" height="32"></a>
+<a href="https://jb.gg/OpenSource"><img src="https://resources.jetbrains.com/storage/products/company/brand/logos/jetbrains.svg" alt="JetBrains" height="32"></a>&nbsp;
+<a href="https://www.netlify.com"><picture><source media="(prefers-color-scheme: dark)" srcset=".github/readme/netlify-dark.svg"><img src=".github/readme/netlify-light.svg" alt="Netlify" height="32"></picture></a>&nbsp;
+<a href="https://neon.com/"><picture><source media="(prefers-color-scheme: dark)" srcset=".github/readme/neon-dark.svg"><img src=".github/readme/neon-light.svg" alt="Neon" height="32"></picture></a>&nbsp;
+<a href="https://www.fastly.com/"><img src=".github/readme/fastly.svg" alt="Fastly" height="32"></a>&nbsp;
+<a href="https://www.vultr.com/"><picture><source media="(prefers-color-scheme: dark)" srcset=".github/readme/vultr-dark.svg"><img src=".github/readme/vultr-light.svg" alt="Vultr" height="32"></picture></a>
 
 ## История звёзд
 

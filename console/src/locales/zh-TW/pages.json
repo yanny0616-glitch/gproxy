@@ -4,7 +4,8 @@
     "oauth": "OAuth",
     "cookie": "Cookie",
     "service_account": "服務帳戶",
-    "aws_access_key": "AWS 存取金鑰對"
+    "aws_access_key": "AWS 存取金鑰對",
+    "none": "無需驗證"
   },
   "overview": {
     "title": "你好，{{name}}",
@@ -144,7 +145,6 @@
     "auth_header": "驗證請求標頭",
     "auth_prefix": "驗證前缀",
     "authorize_url": "授權位址",
-    "claude_ai_url": "Claude 帳號服務位址",
     "cli_version": "CLI 版本",
     "client_name": "用戶端名稱",
     "client_version": "用戶端版本",
@@ -158,6 +158,7 @@
     "device_name": "裝置名稱",
     "dialects": "支持的協定",
     "enable_claude_magic_cache": "Claude 魔法快取",
+    "enable_gemini_magic_tool_delivery": "Gemini 魔法工具交付",
     "enable_openai_magic_cache": "OpenAI 魔法快取",
     "endpoints": "端點位址對應",
     "fallback_mode": "模型備援方式",
@@ -170,10 +171,9 @@
     "international": "國際版",
     "issuer": "身分驗證位址",
     "locale": "語言區域",
-    "low_priority": "低優先級模式",
-    "extended_usage": "額度寬限",
     "client_identity": "用戶端身分",
     "identity_system_block": "身分 system 區塊",
+    "agent_kind": "Agent 類型",
     "location": "部署位置",
     "login_provider": "登入服務",
     "management_base_url": "管理 API 位址",
@@ -224,6 +224,8 @@
     "models": "指定模型",
     "cli": "Claude Code CLI",
     "agent_sdk": "Claude Agent SDK",
+    "custom_agent": "自訂 agent",
+    "antigravity": "Antigravity 內建 agent",
     "individual": "個人",
     "business": "商業",
     "enterprise": "企業",
@@ -278,6 +280,8 @@
   "providerForm": {
     "inheritGlobalTimeout": "留空繼承全域設定",
     "autoRefreshModels": "從上游重新整理模型候選",
+    "autoRefreshModelsPattern": "僅拉取符合的模型",
+    "autoRefreshModelsPatternHint": "正規表示式，逐一比對上游模型名稱，支援前瞻/後顧。留空則拉取全部模型。已儲存的模型不會被刪除。",
     "dynamicAddress": "依渠道設定或憑證自動選擇",
     "displayName": "顯示名稱",
     "routeName": "路由名稱",
@@ -810,7 +814,7 @@
     "authorizationKey": "登入金鑰",
     "commandCodeKeyHelp": "在 Command Code 官網授權後，從官網「複製 API key」頁面複製登入金鑰並貼到下方。如瀏覽器詢問本機網路權限，可以拒絕。GProxy 可以部署在遠端伺服器，無需安裝 CLI。",
     "authorizationCode": "授權碼",
-    "callbackHelp": "授權後從網址列複製完整回呼 URL，包含 code 和 state。本機回呼頁面可能無法開啟，但網址中仍包含授權結果。",
+    "callbackHelp": "授權後從網址列複製完整回呼 URL，包含 code 和 state。本機回呼頁面可能無法開啟，但網址中仍包含授權結果。如果頁面只顯示一段可複製的授權碼（code#state），原樣貼上即可。",
     "callbackUrl": "完整回呼 URL",
     "completeLogin": "完成登入",
     "waiting": "等待授權…",
@@ -899,6 +903,10 @@
     "queryResetEligibility": "查詢重置資格",
     "resetEligibility": "重置資格",
     "resetText": {
+      "Gemini models 5h window": "Gemini 模型 · 5小時額度",
+      "Gemini models weekly window": "Gemini 模型 · 每週額度",
+      "Claude and GPT models 5h window": "Claude 與 GPT 模型 · 5小時額度",
+      "Claude and GPT models weekly window": "Claude 與 GPT 模型 · 每週額度",
       "5-hour reset": "5 小時重置",
       "Weekly reset": "週額度重置",
       "Full reset": "完整重置",
@@ -923,6 +931,8 @@
     "expiresAt": "到期",
     "scopedWeeklyQuota": "{{scope}} · 7天額度",
     "resetReasons": {
+      "usage_below_threshold": "用量尚未達到這張重置卡的使用門檻。",
+      "plan_manager_only": "只有方案管理員可以使用這張重置卡。",
       "no_fable_usage": "本週沒有可返還的 Fable 用量。",
       "cli_version": "用戶端版本不符合資格，尚無法確定重置卡數量。",
       "no_grant": "沒有可用的贈送重置卡。",
@@ -1103,7 +1113,30 @@
   "modelRoutes": {
     "modelsFallback": "上游模型重新整理失敗，已退回儲存的模型；仍可手動輸入任意模型 ID。",
     "modelsLoading": "正在載入上游模型…",
-    "modelName": "模型名稱"
+    "modelName": "模型名稱",
+    "newRoute": "新增路由",
+    "empty": "還沒有模型路由。",
+    "create": "建立",
+    "discard": "放棄修改",
+    "deleteRoute": "刪除路由",
+    "sticky": "工作階段黏著",
+    "members": "成員",
+    "noMembers": "沒有成員",
+    "tierTitle": "第 {{n}} 層",
+    "newTier": "新的一層",
+    "addTo": "新增到",
+    "addMember": "新增",
+    "duplicateMember": "這個供應商的這個模型已經在路由裡了。",
+    "moveUp": "移到上一層",
+    "moveDown": "移到下一層",
+    "memberEnabled": "啟用 {{name}}",
+    "routeEnabled": "啟用路由 {{name}}",
+    "providerMissing": "供應商不存在",
+    "providerDisabled": "供應商已停用，不會被使用",
+    "unsaved": "未儲存",
+    "weightHintWeighted": "在同一層內依權重比例分配請求。",
+    "weightHintFailover": "同一層內權重高的先嘗試。",
+    "thenTier": "然後"
   },
   "setup": {
     "connection": "執行個體設定",
@@ -1166,6 +1199,7 @@
     "tokens": "每行一個 API Key",
     "input": "憑證內容",
     "jsonHint": "貼上 JSON 陣列、單一物件或 JSONL（每行一個物件）。每個物件是憑證 secret，也可使用 {\"label\":\"帳戶名稱\",\"secret\":{...}} 包裝。欄位按原樣保留。",
+    "cookiesHint": "匯入多個帳號時，把各帳號的匯出依序貼在一起，或每行一個 Cookie Header；每個帳號儲存為一個憑證。",
     "tokensHint": "每行一個 API Key，忽略空行及以 # 開頭的行。",
     "summary": "可匯入 {{count}} 筆 · 本批重複 {{duplicates}} 筆 · 錯誤 {{errors}} 筆",
     "errorAt": "第 {{index}} 項 / 行：{{reason}}",
@@ -1198,6 +1232,12 @@
       "action": "贊助 LeenHawk"
     },
     "documentation": "使用文件"
+  },
+  "privacyConsent": {
+    "title": "隱私說明",
+    "intro": "使用 GPROXY 前，請閱讀以下隱私說明。點選「同意」後繼續使用；點選「不同意」將結束應用程式。",
+    "agree": "同意",
+    "decline": "不同意並結束"
   },
   "shellPreferences": {
     "privacyNotice": "隱私說明",
@@ -1270,5 +1310,19 @@
     "noCredentials": "還沒有任何憑證",
     "noMatch": "沒有符合條件的憑證",
     "open": "檢視憑證用量"
+  },
+  "mcp": {
+    "tools": "工具",
+    "toolCalls": "工具呼叫",
+    "scope": "授權範圍",
+    "declaredNature": "宣告性質",
+    "nature": "性質",
+    "override": "覆寫",
+    "declared": "依宣告",
+    "natures": {
+      "read": "唯讀",
+      "write": "寫入",
+      "destructive": "破壞性"
+    }
   }
 }

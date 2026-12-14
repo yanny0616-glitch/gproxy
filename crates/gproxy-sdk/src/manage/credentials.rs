@@ -71,7 +71,23 @@ impl<C: BatchConnectionTrait + Send + Sync + 'static> Credentials<'_, C> {
         crud::create(self, write).await
     }
     pub async fn update(&self, id: &str, patch: CredentialPatch) -> SdkResult<CredentialDto> {
-        crud::update(self, id, patch).await
+        // A quota block written under the old cap would otherwise hold until
+        // its window resets, whatever the new cap says.
+        let cap_changed = match &patch.metadata {
+            Some(metadata) => {
+                let current = crud::row::<C, Self>(self, id).await?;
+                current.metadata.get("cap_percent") != metadata.get("cap_percent")
+            }
+            None => false,
+        };
+        let result = crud::update(self, id, patch).await?;
+        if cap_changed {
+            self.writer
+                .core()
+                .reevaluate_quota_blocks(&result.id)
+                .await?;
+        }
+        Ok(result)
     }
     pub async fn delete(&self, id: &str) -> SdkResult<()> {
         crud::delete(self, id).await
@@ -198,8 +214,8 @@ impl<C: BatchConnectionTrait + Send + Sync + 'static> Credentials<'_, C> {
     }
 
     /// Every credential `query` selects (unpaged; `page` and `pageSize` are
-    /// ignored), each with its open cycles, read in two queries rather than
-    /// one per credential. Ordered by provider, then label.
+    /// ignored), each with its open cycles and their balances, read in three
+    /// round trips rather than per credential. Ordered by provider, then label.
     pub async fn usage(&self, query: ListQuery) -> SdkResult<Vec<CredentialUsageDto>> {
         use sea_orm::QueryOrder;
         let rows = self
@@ -212,19 +228,23 @@ impl<C: BatchConnectionTrait + Send + Sync + 'static> Credentials<'_, C> {
             )
             .await?;
         let ids: Vec<String> = rows.iter().map(|row| row.id.clone()).collect();
-        let mut cycles: std::collections::HashMap<String, Vec<CredentialCycleDto>> =
-            std::collections::HashMap::new();
-        for cycle in self
+        let mut open: Vec<CredentialCycleDto> = self
             .writer
             .store()
             .credential_cycles()
             .open_of(&ids)
             .await?
-        {
+            .into_iter()
+            .map(Into::into)
+            .collect();
+        crate::query::quota::attach_balances(self.writer.store(), &mut open).await?;
+        let mut cycles: std::collections::HashMap<String, Vec<CredentialCycleDto>> =
+            std::collections::HashMap::new();
+        for cycle in open {
             cycles
                 .entry(cycle.credential_id.clone())
                 .or_default()
-                .push(cycle.into());
+                .push(cycle);
         }
         Ok(rows
             .into_iter()
@@ -303,7 +323,7 @@ impl<C: BatchConnectionTrait + Send + Sync + 'static> Credentials<'_, C> {
             .await
             .map_err(|error| match error {
                 gproxy_core::CoreError::Channel(
-                    gproxy_channel::ChannelError::UnsupportedService,
+                    gproxy_upstream::UpstreamError::UnsupportedService,
                 ) => SdkError::Unsupported("this channel cannot reopen a spent quota window"),
                 error => error.into(),
             })?
@@ -396,7 +416,11 @@ impl<C: BatchConnectionTrait + Send + Sync + 'static> Credentials<'_, C> {
     async fn provider(
         &self,
         id: &str,
-    ) -> SdkResult<(String, std::sync::Arc<dyn gproxy_channel::BaseChannel>)> {
+    ) -> SdkResult<(
+        String,
+        &dyn gproxy_upstream::UpstreamKind,
+        gproxy_channel::ChannelDescriptor,
+    )> {
         let id = crud::text(id, "providerId")?;
         let provider = self
             .writer
@@ -408,19 +432,17 @@ impl<C: BatchConnectionTrait + Send + Sync + 'static> Credentials<'_, C> {
             .next()
             .flatten()
             .ok_or_else(|| SdkError::not_found("provider", &id))?;
-        let channel = self
-            .writer
-            .core()
-            .channels()
-            .get(&provider.channel)
-            .cloned()
+        let core = self.writer.core();
+        let kind = core
+            .upstream_kind(&provider.channel)
+            .zip(crate::handle::descriptor(core, &provider.channel))
             .ok_or_else(|| {
                 SdkError::invalid(format!(
                     "channel `{}` is not registered in this build",
                     provider.channel
                 ))
             })?;
-        Ok((id, channel))
+        Ok((id, kind.0, kind.1))
     }
 
     fn assert_row(&self, query: Select<credential::Entity>) -> BatchStatement {
@@ -567,7 +589,7 @@ impl<C: BatchConnectionTrait + Send + Sync + 'static> Shape<C> for Credentials<'
         let backend = self.writer.backend();
         // Lock the row before testing its current owner/version. A CASE that
         // fails a NOT NULL column is the same portable transaction assertion
-        // used by quota settlement: it also rolls back a D1 batch, where an
+        // used by quota settlement: it also rolls back a libSQL batch, where an
         // interactive transaction is unavailable. Checking affected rows after
         // commit would leave earlier batch items applied on authorization loss.
         let lock = credential::Entity::update_many()
@@ -625,9 +647,8 @@ impl<C: BatchConnectionTrait + Send + Sync + 'static> Shape<C> for Credentials<'
 
     async fn build(&self, write: CredentialWrite) -> SdkResult<(credential::ActiveModel, String)> {
         let id = crud::id_or_new(write.id.as_deref());
-        let (provider_id, channel) = self.provider(&write.provider_id).await?;
+        let (provider_id, channel, descriptor) = self.provider(&write.provider_id).await?;
         let auth_kind = crud::text(&write.auth_kind, "authKind")?;
-        let descriptor = channel.descriptor();
         if !descriptor.credential_kinds.contains(&auth_kind.as_str()) {
             return Err(SdkError::invalid(format!(
                 "channel `{}` does not accept credential type `{auth_kind}`; supported types: {}",
@@ -687,7 +708,7 @@ impl<C: BatchConnectionTrait + Send + Sync + 'static> Shape<C> for Credentials<'
         }
         let mut initial_expiry = None;
         if let Some(secret) = patch.secret {
-            let (_, channel) = self.provider(&current.provider_id).await?;
+            let (_, channel, _) = self.provider(&current.provider_id).await?;
             // Existing rows may carry legacy kind labels. Validate their material
             // without silently migrating immutable auth_kind values.
             channel

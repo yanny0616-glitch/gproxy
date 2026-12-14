@@ -1,19 +1,20 @@
 //! Codex catalogs normalized for the host's model directory. Client-specific
 //! projection, permission filtering and aliases belong to the host, not here.
-use super::common::{invalid_config, invalid_response};
+use super::common::{invalid_config, invalid_request, invalid_response};
 use super::headers::{account, backend_headers, base_urls};
 use super::{CLI_HEADERS, CLI_VERSION, CodexConfig};
-use crate::channel::{ChannelError, HeaderAllowlist, OperationContext, PrepareContext};
+use crate::channel::{HeaderAllowlist, OperationContext, PrepareContext};
 use gproxy_protocol::{
     HttpBody, Operation, OperationKey, WireResponse,
     connection::Bytes,
     wire::openai::models::{ListModelsResponseBody, ListObject, Model, ModelObject},
 };
+use gproxy_upstream::UpstreamError;
 use http::{HeaderValue, Method, StatusCode, header};
 use serde_json::json;
 use url::Url;
 
-pub(super) fn prepare(ctx: PrepareContext<'_>) -> Result<http::Request<HttpBody>, ChannelError> {
+pub(super) fn prepare(ctx: PrepareContext<'_>) -> Result<http::Request<HttpBody>, UpstreamError> {
     let config = CodexConfig::from_view(ctx.provider)?;
     let (base, _) = base_urls(ctx.provider);
     // The captured CLI only has /models. GetModel searches this directory.
@@ -50,7 +51,7 @@ pub(super) fn prepare(ctx: PrepareContext<'_>) -> Result<http::Request<HttpBody>
 pub(super) async fn invoke(
     operation: Operation,
     ctx: OperationContext<'_>,
-) -> Result<WireResponse, ChannelError> {
+) -> Result<WireResponse, UpstreamError> {
     let requested = if operation == Operation::GetModel {
         let segment = ctx
             .request
@@ -58,7 +59,7 @@ pub(super) async fn invoke(
             .split_once("/models/")
             .map(|(_, id)| id)
             .filter(|id| !id.is_empty())
-            .ok_or_else(|| invalid_config("model id missing from request path"))?;
+            .ok_or_else(|| invalid_request("model id missing from request path"))?;
         // Form decoding is reused with literal '+' escaped: model paths use
         // percent encoding, where '+' is not a space.
         let encoded = format!("id={}", segment.replace('+', "%2B"));
@@ -123,7 +124,7 @@ pub(super) async fn invoke(
     Ok(response)
 }
 
-fn normalize(mut model: Model) -> Result<Model, ChannelError> {
+fn normalize(mut model: Model) -> Result<Model, UpstreamError> {
     if let Some(slug) = model.slug.take() {
         model.id = slug;
     }

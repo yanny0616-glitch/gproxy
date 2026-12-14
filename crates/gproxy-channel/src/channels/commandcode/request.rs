@@ -2,12 +2,11 @@ use super::{
     CommandCode,
     config::{CommandCodeConfig, api_key, base_url},
 };
-use crate::channel::{
-    BaseChannel, ChannelError, ChannelHeaders, HeaderAllowlist, PrepareContext, forwardable,
-};
+use crate::channel::{BaseChannel, ChannelHeaders, HeaderAllowlist, PrepareContext, forwardable};
 use crate::channels::shared::claude_images;
 use crate::channels::shared::compatible::http::{insert_configured, strip_query_auth};
 use gproxy_protocol::{HttpBody, Operation};
+use gproxy_upstream::UpstreamError;
 use http::{HeaderMap, HeaderValue, Method, header};
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
@@ -31,12 +30,12 @@ const IDENTITY_HEADERS: &[&str] = &[
     "x-cmd-provider-deepseek-internal",
 ];
 
-pub(super) fn headers(key: &str) -> Result<HeaderMap, ChannelError> {
+pub(super) fn headers(key: &str) -> Result<HeaderMap, UpstreamError> {
     let mut out = HeaderMap::new();
     out.insert(
         header::AUTHORIZATION,
         HeaderValue::from_str(&format!("Bearer {key}"))
-            .map_err(|_| ChannelError::InvalidCredential)?,
+            .map_err(|_| UpstreamError::InvalidCredential)?,
     );
     out.insert(
         header::CONTENT_TYPE,
@@ -51,8 +50,8 @@ pub(super) fn headers(key: &str) -> Result<HeaderMap, ChannelError> {
     Ok(out)
 }
 
-fn invalid(message: &str) -> ChannelError {
-    ChannelError::InvalidConfig(format!("Command Code request: {message}"))
+fn invalid_request(message: &str) -> UpstreamError {
+    UpstreamError::InvalidRequest(format!("Command Code: {message}"))
 }
 
 fn text_blocks(value: &Value) -> String {
@@ -74,14 +73,14 @@ fn text_blocks(value: &Value) -> String {
 
 /// Match the CLI's non-git buildServerConfig without reading the gateway's
 /// workspace or machine identity. The upstream requires all nine fields.
-fn workspace_config() -> Result<Value, ChannelError> {
+fn workspace_config() -> Result<Value, UpstreamError> {
     let elapsed = web_time::SystemTime::now()
         .duration_since(web_time::UNIX_EPOCH)
-        .map_err(|e| invalid(&format!("invalid system clock: {e}")))?;
+        .map_err(|e| UpstreamError::Host(format!("Command Code: invalid system clock: {e}")))?;
     let seconds =
-        i64::try_from(elapsed.as_secs()).map_err(|_| invalid("system clock is out of range"))?;
+        i64::try_from(elapsed.as_secs()).map_err(|_| UpstreamError::Host("Command Code: system clock is out of range".into()))?;
     let date = time::OffsetDateTime::from_unix_timestamp(seconds)
-        .map_err(|e| invalid(&format!("invalid system date: {e}")))?
+        .map_err(|e| UpstreamError::Host(format!("Command Code: invalid system date: {e}")))?
         .date()
         .to_string();
     Ok(json!({
@@ -98,31 +97,31 @@ fn workspace_config() -> Result<Value, ChannelError> {
 }
 
 /// CLI toWireMessages/toWireTools: Claude blocks become AI SDK model messages.
-fn envelope(body: &[u8]) -> Result<Value, ChannelError> {
-    let mut input: Value = serde_json::from_slice(body).map_err(|e| invalid(&e.to_string()))?;
+fn envelope(body: &[u8]) -> Result<Value, UpstreamError> {
+    let mut input: Value = serde_json::from_slice(body).map_err(|e| invalid_request(&e.to_string()))?;
     claude_images::fit(&mut input, false);
     let model = input["model"]
         .as_str()
         .filter(|s| !s.is_empty())
-        .ok_or_else(|| invalid("missing model"))?;
+        .ok_or_else(|| invalid_request("missing model"))?;
     let mut messages = Vec::new();
     let mut tools_by_id = BTreeMap::new();
     for message in input["messages"]
         .as_array()
-        .ok_or_else(|| invalid("messages must be an array"))?
+        .ok_or_else(|| invalid_request("messages must be an array"))?
     {
         let role = message["role"]
             .as_str()
-            .ok_or_else(|| invalid("missing message role"))?;
+            .ok_or_else(|| invalid_request("missing message role"))?;
         if !matches!(role, "assistant" | "user") {
-            return Err(invalid("expected user or assistant message"));
+            return Err(invalid_request("expected user or assistant message"));
         }
         let content = if let Some(text) = message["content"].as_str() {
             vec![json!({"type":"text", "text":text})]
         } else {
             message["content"]
                 .as_array()
-                .ok_or_else(|| invalid("invalid message content"))?
+                .ok_or_else(|| invalid_request("invalid message content"))?
                 .clone()
         };
         let mut parts = Vec::new();
@@ -132,7 +131,7 @@ fn envelope(body: &[u8]) -> Result<Value, ChannelError> {
                 (_, "text") => parts.push(json!({"type":"text", "text":part["text"]})),
                 ("assistant", "thinking") => parts.push(json!({"type":"reasoning", "text":part["thinking"]})),
                 ("assistant", "tool_use") => {
-                    let id = part["id"].as_str().ok_or_else(|| invalid("missing tool call id"))?;
+                    let id = part["id"].as_str().ok_or_else(|| invalid_request("missing tool call id"))?;
                     tools_by_id.insert(id.to_owned(), part["name"].clone());
                     parts.push(json!({"type":"tool-call", "toolCallId":id, "toolName":part["name"], "input":part["input"]}));
                 }
@@ -142,11 +141,11 @@ fn envelope(body: &[u8]) -> Result<Value, ChannelError> {
                     "output":{"type":"text", "value":text_blocks(&part["content"])}
                 })),
                 ("user", "image") if part["source"]["type"] == "base64" => {
-                    let mime = part["source"]["media_type"].as_str().ok_or_else(|| invalid("missing image media type"))?;
-                    let data = part["source"]["data"].as_str().ok_or_else(|| invalid("missing image data"))?;
+                    let mime = part["source"]["media_type"].as_str().ok_or_else(|| invalid_request("missing image media type"))?;
+                    let data = part["source"]["data"].as_str().ok_or_else(|| invalid_request("missing image data"))?;
                     parts.push(json!({"type":"image", "image":format!("data:{mime};base64,{data}"), "mimeType":mime}));
                 }
-                _ => return Err(invalid("content block is not supported by the CLI wire")),
+                _ => return Err(invalid_request("content block is not supported by the CLI wire")),
             }
         }
         if !results.is_empty() {
@@ -160,10 +159,10 @@ fn envelope(body: &[u8]) -> Result<Value, ChannelError> {
     if let Some(items) = input.get("tools") {
         for tool in items
             .as_array()
-            .ok_or_else(|| invalid("tools must be an array"))?
+            .ok_or_else(|| invalid_request("tools must be an array"))?
         {
             if !tool["name"].is_string() || !tool["input_schema"].is_object() {
-                return Err(invalid("only client function tools are supported"));
+                return Err(invalid_request("only client function tools are supported"));
             }
             tools.push(json!({"name":tool["name"], "description":tool.get("description").cloned().unwrap_or(json!("")), "input_schema":tool["input_schema"]}));
         }
@@ -172,7 +171,7 @@ fn envelope(body: &[u8]) -> Result<Value, ChannelError> {
     if let Some(choice) = input.get("tool_choice")
         && choice.get("type").and_then(Value::as_str) != Some("auto")
     {
-        return Err(invalid("CLI wire supports only automatic tool choice"));
+        return Err(invalid_request("CLI wire supports only automatic tool choice"));
     }
     let mut params = json!({"model":model, "messages":messages, "tools":tools,
         "system":input.get("system").cloned().unwrap_or(json!("")),
@@ -192,12 +191,12 @@ fn envelope(body: &[u8]) -> Result<Value, ChannelError> {
     )
 }
 
-pub(super) fn build(ctx: PrepareContext<'_>) -> Result<http::Request<HttpBody>, ChannelError> {
+pub(super) fn build(ctx: PrepareContext<'_>) -> Result<http::Request<HttpBody>, UpstreamError> {
     if !CommandCode
         .native_dialects(ctx.provider, ctx.operation.operation)
         .contains(&ctx.operation.dialect)
     {
-        return Err(ChannelError::UnsupportedOperation(ctx.operation));
+        return Err(UpstreamError::UnsupportedOperation(ctx.operation));
     }
     let config = CommandCodeConfig::from_view(ctx.provider)?;
     let catalog = ctx.operation.operation == Operation::ListModels;
@@ -222,7 +221,7 @@ pub(super) fn build(ctx: PrepareContext<'_>) -> Result<http::Request<HttpBody>, 
             insert_configured(&mut out, "x-session-id", &new_id()?)?;
         }
         let HttpBody::Bytes(bytes) = ctx.request.body else {
-            return Err(invalid("generation needs a buffered JSON body"));
+            return Err(UpstreamError::InvalidConfig("Command Code: generation needs a buffered JSON body".into()));
         };
         HttpBody::Bytes(envelope(&bytes)?.to_string().into())
     };
@@ -251,15 +250,15 @@ pub(super) fn build(ctx: PrepareContext<'_>) -> Result<http::Request<HttpBody>, 
         .method(if catalog { Method::GET } else { Method::POST })
         .uri(url)
         .body(body)
-        .map_err(|e| ChannelError::InvalidConfig(e.to_string()))?;
+        .map_err(|e| UpstreamError::InvalidConfig(e.to_string()))?;
     *request.headers_mut() = out;
     Ok(request)
 }
 
 /// A session for callers without a CLI session id; never share unrelated turns.
-pub(super) fn new_id() -> Result<String, ChannelError> {
+pub(super) fn new_id() -> Result<String, UpstreamError> {
     let mut bytes = [0u8; 16];
-    getrandom::fill(&mut bytes).map_err(|e| ChannelError::InvalidConfig(e.to_string()))?;
+    getrandom::fill(&mut bytes).map_err(|e| UpstreamError::Host(e.to_string()))?;
     bytes[6] = (bytes[6] & 0x0f) | 0x40;
     bytes[8] = (bytes[8] & 0x3f) | 0x80;
     let text = bytes.iter().map(|b| format!("{b:02x}")).collect::<String>();

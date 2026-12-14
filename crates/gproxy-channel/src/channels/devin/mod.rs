@@ -43,8 +43,12 @@
 //!
 //! `POST {base}/exa.api_server_pb.ApiServerService/GetChatMessage` with
 //! `content-type: application/connect+proto`, `connect-protocol-version: 1`,
-//! `connect-accept-encoding: gzip` and `user-agent: connect-es/2.0.0`
-//! (`devin-connect.js` header; `connect.js::connectHeaders`). An envelope is
+//! `accept: */*` and a fresh `sentry-trace`, and no `user-agent`: the header
+//! set Devin CLI 3000.15.14 sends (captured 2026-11-28 against a local
+//! server). The CLI also sends `accept-encoding: gzip` because its HTTP
+//! client decompresses; this channel's default connection turns gzip decoding
+//! on, which makes the client send the same header and decode the reply. The
+//! reference's `connect-es/2.0.0` banner was its own JavaScript client's. An envelope is
 //! `[flags][big-endian length][payload]`, flag `0x01` gzip and `0x02`
 //! end-of-stream, whose payload is a JSON trailer: `{}` for success,
 //! `{"error":{…}}` for failure. The request frame goes out **uncompressed** —
@@ -60,23 +64,17 @@
 //! copy inside the message (`ClientMetadata.session_token`, #3) stays
 //! **single** (`devin-connect.js` header §1 and `buildClientMetadata`).
 //!
-//! `ClientMetadata` #31 is a device fingerprint of **732 hexadecimal
-//! characters (366 bytes)**; a shorter value trips a server-side "internal"
-//! error. The server checks the shape and not the value, so any hex string of
-//! that length works (`devin-connect.js` header §2, `generateFingerprint`).
-//! This channel stretches one from a seed that is **not** the session token:
-//! the reference derives its stable-device value from a separate seed on
-//! purpose, because the `info` label namespaces distinct fingerprints from one
-//! seed *"so the #31 metadata and, later, the login UA cannot be
-//! cross-correlated or reversed"*. The seed here is the credential's host
-//! identity (provider and credential id), so the device is stable for the
-//! credential's lifetime, nothing has to be persisted, the value is not a
-//! function of the secret, and two installations that paste the same token do
-//! not present the same device. A credential may name its own `device_seed`
-//! to keep a device across a re-add, or carry a literal 732-character
-//! `fingerprint`; a value of the wrong shape is refused here rather than
-//! upstream. The length requirement is the upstream's, the construction is
-//! *inferred*.
+//! `ClientMetadata` #31 is a fingerprint of **430 hexadecimal characters
+//! (215 bytes)**, and Devin CLI 3000.15.14 sends a different one on every call
+//! (captured 2026-11-28; the reference recorded 732 characters from an older
+//! build). The server checks the shape, not the value. This channel keeps a
+//! stable per-credential device value, stretched from a seed that is **not**
+//! the session token (the credential's host identity, or its own
+//! `device_seed`), and derives the session identity from it; #31 is then
+//! drawn fresh from that device value and a random nonce on each call. A
+//! credential may instead carry a literal `fingerprint` (430 or the older 732
+//! characters), which is sent as it is; a value of the wrong shape is refused
+//! here rather than upstream.
 //!
 //! # `GetChatMessageRequest`
 //!
@@ -92,9 +90,11 @@
 //! | 20 | constant `1` | meaning not recorded |
 //! | 21 | `model_selector` | a **string** selector, not an enum ordinal |
 //!
-//! `ClientMetadata`: #1 and #12 the client name (`chisel`), #2 and #7 the CLI
-//! version, #3 the session token, #4 the locale, #5 the operating system, #21
-//! an optional short-lived user JWT, #31 the fingerprint. The duplicated pairs
+//! `ClientMetadata`: #1 the client name (`devin-cli` on the chat call,
+//! `chisel` on account calls), #12 `chisel`, #2 and #7 the CLI version, #3 the
+//! session token, #4 the locale, #5 the operating system, #21 an optional
+//! short-lived user JWT, #28 `chisel` again on the chat call, #31 a
+//! 430-hex-character fingerprint drawn fresh per call (3000.15.14 capture). The duplicated pairs
 //! are not echoes: the JSON codec's body for the same message is
 //! `{ideName, ideVersion, apiKey, locale, os, extensionName, extensionVersion,
 //! clientName}`, which maps positionally onto #1 `ide_name`, #2 `ide_version`,
@@ -134,25 +134,28 @@
 //!   only the turn that would cross the threshold. A turn carrying images
 //!   never merges — it encodes to a different shape.
 //!
-//! `CompletionConfig`: #1 enabled, #2 `max_tokens`, #3 the context window, #5
-//! temperature (double), #7 `top_k`, #8 `top_p` (double). The #2/#3 pair was
-//! corrected in the reference after a capture showed the output cap sitting on
-//! `max_newlines`; `DEVIN-CONNECT-CUTOVER.md` §8.9 records both the fix and
-//! that enforcement of #2 is a schema-backed expectation rather than a
-//! measured fact. #3 is the contradiction the reference never resolved: it
-//! *declares* the field `max_newlines` and *writes* the context window into
-//! it, reconciling the two with "a large max_newlines is a no-op". This
-//! channel follows the use rather than the declaration and calls the key
-//! `context_window`, because an operator who reaches for it is trying to move
-//! a context limit. An exact temperature of `0` reliably answers "an internal
+//! `CompletionConfig`: #1 enabled, #2 `max_tokens`, #3 `max_newlines`, #5
+//! temperature (double), #7 `top_k`, #8 `top_p` (double). Devin CLI 3000.15.14
+//! sends #2 = 128000 and #3 = 400 (captured 2026-11-28), which settles the
+//! pair the reference left contradictory: it declared #3 `max_newlines` and
+//! wrote a 128000 context window into it. #3 is the newline cap, and the key is
+//! `max_newlines` again (`context_window` still loads). An exact temperature
+//! of `0` reliably answers "an internal
 //! error occurred" while `0.001` succeeds, so a request for greedy sampling is
 //! clamped to that floor (live finding, same section).
 //!
+//! #12 `tool_choice` is a `ChatToolChoice { 1 option_name, 2 tool_name }`,
+//! verified live on 2026-11-25: `required` and `function` with a tool name
+//! force a call, `none` makes the upstream drop the tools, and unknown option
+//! names (including Anthropic's `any`) fail with `invalid_argument`. The
+//! channel writes it only for `required` and a named function; `auto` is the
+//! upstream default and `none` already removes the tools from the request.
+//!
 //! Request fields this channel deliberately does not write: #11
-//! `disable_parallel_tool_calls`, #12 `tool_choice`, #13
-//! prompt-cache options — all recorded in the mirrors as declaration order
-//! from third-party `.proto` files rather than as wire captures — and #22
-//! `request_id`, which the verified turn-1 request omits.
+//! `disable_parallel_tool_calls`, #13 prompt-cache options — both recorded in
+//! the mirrors as declaration order from third-party `.proto` files rather
+//! than as wire captures — and #22 `request_id`, which the verified turn-1
+//! request omits.
 //!
 //! # `GetChatMessageResponse`
 //!
@@ -243,9 +246,6 @@
 //!
 //! # Not implemented, and why
 //!
-//! * **Forced tool choice.** Native function declarations, history, streamed
-//!   calls, signed reasoning and tool results are supported; `tool_choice` supports `auto` and
-//!   `none`. Other choices are refused rather than silently weakened.
 //! * **Router selectors** (`adaptive`, `arena-*`). They need an `AssignModel`
 //!   round trip to resolve to a concrete `model_uid` first, and every field
 //!   number of that method is a guess in both mirrors — the reference labels
@@ -298,7 +298,7 @@
 //! Installing the Windsurf client is the **lowest**-value item on this list,
 //! not the highest. A live binary capture would only explain the meaning of
 //! request #7 = 5 and #20 = 1, whether #31 has semantics beyond its length,
-//! the `tool_choice` option-name strings, and which client version is current
+//! and which client version is current
 //! — and the three versions the mirrors disagree about all work. Items 1 to 5
 //! need a token, not a binary.
 
@@ -328,28 +328,25 @@ pub use usage::CACHE_CREATION_METRIC;
 
 use gproxy_protocol::{
     Dialect, HttpBody, Operation, OperationKey, WireResponse,
-    capability::{CapabilityError, CapabilityErrorKind, CapabilityErrorStage},
     connection::{ByteStream, Bytes},
 };
 use http::{HeaderMap, HeaderValue, StatusCode, header};
 
 use crate::OutboundClient;
 use crate::channel::{
-    BaseChannel, ChannelCapabilities, ChannelDescriptor, ChannelError, ConfigKey, ConfigKeyKind,
-    HOST_CONFIG_KEYS, HeaderAllowlist, LoginMode, OperationContext, OperationFuture, ProviderView,
-    QuotaModel, QuotaQuery, UsageExtras, forwardable,
+    BaseChannel, ChannelCapabilities, ChannelDescriptor, HOST_CONFIG_KEYS, HeaderAllowlist,
+    OperationContext, QuotaModel, QuotaQuery, UsageExtras, forwardable,
+};
+use gproxy_upstream::{
+    ConfigKey, ConfigKeyKind, LoginMode, ProviderView, UpstreamError, UpstreamFuture, UpstreamKind,
 };
 
 /// The channel. Stateless: one instance serves every provider that names it.
 #[derive(Debug, Default, Clone, Copy)]
 pub struct Devin;
 
-fn bad_request(message: impl Into<String>) -> ChannelError {
-    ChannelError::Transport(CapabilityError::new(
-        CapabilityErrorKind::Invalid,
-        CapabilityErrorStage::Start,
-        message,
-    ))
+fn bad_request(message: impl Into<String>) -> UpstreamError {
+    UpstreamError::InvalidRequest(message.into())
 }
 
 /// Unix seconds for the `created` field of a completion.
@@ -362,11 +359,10 @@ fn now_secs() -> u64 {
 
 use crate::channel::read_body;
 
-
 async fn call(
     client: &dyn OutboundClient,
     request: http::Request<HttpBody>,
-) -> Result<(StatusCode, Bytes), ChannelError> {
+) -> Result<(StatusCode, Bytes), UpstreamError> {
     let WireResponse { status, body, .. } = client.send(request).await?;
     Ok((status, read_body(body).await?))
 }
@@ -388,15 +384,15 @@ fn local_response(content_type: &'static str, body: Bytes) -> WireResponse<HttpB
     }
 }
 
-fn unsupported(operation: Operation, dialect: Dialect) -> ChannelError {
-    ChannelError::UnsupportedOperation(OperationKey { operation, dialect })
+fn unsupported(operation: Operation, dialect: Dialect) -> UpstreamError {
+    UpstreamError::UnsupportedOperation(OperationKey { operation, dialect })
 }
 
 /// Encode the request, send the single envelope and hand back the translated
 /// turn. A non-2xx reply is an error payload rather than Connect frames — the
 /// free-tier upgrade wall arrives that way — so it is read whole and put
 /// through the taxonomy in `error.rs` before it is reported.
-async fn start(context: OperationContext<'_>) -> Result<stream::Turn, ChannelError> {
+async fn start(context: OperationContext<'_>) -> Result<stream::Turn, UpstreamError> {
     let config = DevinConfig::from_view(context.provider)?;
     let auth = request::auth(&context.credential)?;
     let url = match context.endpoint_override {
@@ -436,6 +432,7 @@ async fn start(context: OperationContext<'_>) -> Result<stream::Turn, ChannelErr
             "connect-accept-encoding",
             "user-agent",
             "accept",
+            "sentry-trace",
         ],
     );
     for (name, value) in connect::proto_headers(auth.token)? {
@@ -443,6 +440,10 @@ async fn start(context: OperationContext<'_>) -> Result<stream::Turn, ChannelErr
             headers.insert(name, value);
         }
     }
+    headers.insert(
+        http::HeaderName::from_static("sentry-trace"),
+        connect::sentry_trace()?,
+    );
     config.static_headers(&mut headers)?;
 
     let mut builder = http::Request::post(&url);
@@ -453,7 +454,7 @@ async fn start(context: OperationContext<'_>) -> Result<stream::Turn, ChannelErr
         .body(HttpBody::Bytes(Bytes::from(connect::request_frame(
             &prepared.body,
         ))))
-        .map_err(|error| ChannelError::InvalidConfig(error.to_string()))?;
+        .map_err(|error| UpstreamError::InvalidConfig(error.to_string()))?;
     let response = context.client.send(request).await?;
     if !response.status.is_success() {
         let body = read_body(response.body).await?;
@@ -477,9 +478,9 @@ async fn start(context: OperationContext<'_>) -> Result<stream::Turn, ChannelErr
 /// credential and lets the next one try. `CapabilityError` says the same thing
 /// from the other side — a non-2xx upstream reply is still a successful send.
 /// Anything that is not a classified refusal stays an error.
-fn deliver(error: ChannelError) -> Result<WireResponse<HttpBody>, ChannelError> {
+fn deliver(error: UpstreamError) -> Result<WireResponse<HttpBody>, UpstreamError> {
     match error {
-        ChannelError::UpstreamResponse { status, body } => {
+        UpstreamError::UpstreamResponse { status, body } => {
             let mut headers = HeaderMap::new();
             headers.insert(
                 header::CONTENT_TYPE,
@@ -495,17 +496,35 @@ fn deliver(error: ChannelError) -> Result<WireResponse<HttpBody>, ChannelError> 
     }
 }
 
-impl BaseChannel for Devin {
+impl UpstreamKind for Devin {
     fn id(&self) -> &'static str {
         ID
     }
 
+    /// Devin CLI 3000.15.14's reqwest client decodes gzip, so its calls carry
+    /// `accept-encoding: gzip` (captured 2026-11-28). The default client does
+    /// the same and decodes what comes back; a connection profile an operator
+    /// selects replaces this default.
+    fn default_connection(&self) -> Option<gproxy_client::ConnectionConfig> {
+        Some(gproxy_client::ConnectionConfig {
+            gzip: true,
+            ..gproxy_client::ConnectionConfig::default()
+        })
+    }
+
+    fn oauth_authorization_code(&self) -> Option<&dyn gproxy_upstream::OAuthAuthorizationCode> {
+        Some(self)
+    }
+}
+
+impl BaseChannel for Devin {
     /// Browser PKCE login; no token refresh endpoint.
     fn descriptor(&self) -> ChannelDescriptor {
         ChannelDescriptor {
             id: ID,
             display_name: "Devin (Windsurf, server.codeium.com)",
             credential_kinds: vec!["oauth"],
+            login_variants: self.login_variants(),
             login_modes: vec![LoginMode::AuthorizationCode],
             capabilities: ChannelCapabilities {
                 quota_query: true,
@@ -525,12 +544,12 @@ impl BaseChannel for Devin {
                 ConfigKey::optional(
                     "client_name",
                     ConfigKeyKind::String,
-                    "ClientMetadata #1 and #12; defaults to the CLI's own name.",
+                    "ClientMetadata #12 and #28, and #1 on account calls; defaults to the CLI's internal name, chisel. The chat call's #1 is always devin-cli.",
                 ),
                 ConfigKey::optional(
                     "client_version",
                     ConfigKeyKind::String,
-                    "ClientMetadata #2 and #7; defaults to the captured CLI build.",
+                    "ClientMetadata #2 and #7; defaults to the captured CLI build (3000.15.14).",
                 ),
                 ConfigKey::optional(
                     "locale",
@@ -550,12 +569,12 @@ impl BaseChannel for Devin {
                 ConfigKey::optional(
                     "max_tokens",
                     ConfigKeyKind::Integer,
-                    "CompletionConfig #2 when the request names no cap.",
+                    "CompletionConfig #2 when the request names no cap; defaults to 128000, as the CLI sends.",
                 ),
                 ConfigKey::optional(
-                    "context_window",
+                    "max_newlines",
                     ConfigKeyKind::Integer,
-                    "CompletionConfig #3. The reference declares this field max_newlines and writes the context window into it; the key is named for the use, not the declaration. Also accepted as max_newlines.",
+                    "CompletionConfig #3; defaults to 400, as Devin CLI 3000.15.14 sends. Also accepted as context_window.",
                 ),
                 ConfigKey::optional(
                     "headers",
@@ -577,7 +596,7 @@ impl BaseChannel for Devin {
             Operation::GenerateContent | Operation::StreamGenerateContent => {
                 vec![Dialect::OpenAiChat, Dialect::Claude]
             }
-            Operation::ListModels => vec![Dialect::OpenAiChat],
+            Operation::ListModels => vec![Dialect::OpenAi],
             _ => Vec::new(),
         }
     }
@@ -608,9 +627,9 @@ impl BaseChannel for Devin {
     fn list_models<'a>(
         &'a self,
         context: OperationContext<'a>,
-    ) -> OperationFuture<'a, WireResponse<HttpBody>> {
+    ) -> UpstreamFuture<'a, WireResponse<HttpBody>> {
         Box::pin(async move {
-            if context.dialect != Dialect::OpenAiChat {
+            if context.dialect != Dialect::OpenAi {
                 return Err(unsupported(Operation::ListModels, context.dialect));
             }
             let config = DevinConfig::from_view(context.provider)?;
@@ -626,17 +645,19 @@ impl BaseChannel for Devin {
                     )
                 });
             let mut body = proto::Message::new();
-            body.message(1, &request::client_metadata(&config, &auth));
+            body.message(
+                1,
+                &request::client_metadata(&config, &auth, request::Call::Account)?,
+            );
             let mut headers = connect::proto_headers(auth.token)?;
             headers.insert(
                 header::CONTENT_TYPE,
                 HeaderValue::from_static("application/proto"),
             );
-            headers.remove("connect-accept-encoding");
             config.static_headers(&mut headers)?;
             let mut upstream = http::Request::post(url)
                 .body(HttpBody::Bytes(Bytes::from(body.into_bytes())))
-                .map_err(|error| ChannelError::InvalidConfig(error.to_string()))?;
+                .map_err(|error| UpstreamError::InvalidConfig(error.to_string()))?;
             *upstream.headers_mut() = headers;
             let (status, bytes) = call(context.client.as_ref(), upstream).await?;
             if !status.is_success() {
@@ -653,7 +674,7 @@ impl BaseChannel for Devin {
     fn generate_content<'a>(
         &'a self,
         context: OperationContext<'a>,
-    ) -> OperationFuture<'a, WireResponse<HttpBody>> {
+    ) -> UpstreamFuture<'a, WireResponse<HttpBody>> {
         Box::pin(async move {
             if !matches!(context.dialect, Dialect::OpenAiChat | Dialect::Claude) {
                 return Err(unsupported(Operation::GenerateContent, context.dialect));
@@ -673,7 +694,7 @@ impl BaseChannel for Devin {
                 completion
             };
             let body = serde_json::to_vec(&completion)
-                .map_err(|error| ChannelError::InvalidResponse(error.to_string()))?;
+                .map_err(|error| UpstreamError::InvalidResponse(error.to_string()))?;
             Ok(local_response("application/json", Bytes::from(body)))
         })
     }
@@ -681,7 +702,7 @@ impl BaseChannel for Devin {
     fn stream_generate_content<'a>(
         &'a self,
         context: OperationContext<'a>,
-    ) -> OperationFuture<'a, WireResponse<HttpBody>> {
+    ) -> UpstreamFuture<'a, WireResponse<HttpBody>> {
         Box::pin(async move {
             if !matches!(context.dialect, Dialect::OpenAiChat | Dialect::Claude) {
                 return Err(unsupported(
@@ -715,10 +736,6 @@ impl BaseChannel for Devin {
                 body: HttpBody::Stream(turn.into_stream(primed, adapter)),
             })
         })
-    }
-
-    fn oauth_authorization_code(&self) -> Option<&dyn crate::channel::OAuthAuthorizationCode> {
-        Some(self)
     }
 
     fn quota_query(&self) -> Option<&dyn QuotaQuery> {

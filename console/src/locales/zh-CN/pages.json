@@ -4,7 +4,8 @@
     "oauth": "OAuth",
     "cookie": "Cookie",
     "service_account": "服务账号",
-    "aws_access_key": "AWS 访问密钥对"
+    "aws_access_key": "AWS 访问密钥对",
+    "none": "无需认证"
   },
   "overview": {
     "title": "你好，{{name}}",
@@ -144,7 +145,6 @@
     "auth_header": "认证请求头",
     "auth_prefix": "认证前缀",
     "authorize_url": "授权地址",
-    "claude_ai_url": "Claude 账号服务地址",
     "cli_version": "CLI 版本",
     "client_name": "客户端名称",
     "client_version": "客户端版本",
@@ -158,6 +158,7 @@
     "device_name": "设备名称",
     "dialects": "支持的协议",
     "enable_claude_magic_cache": "Claude 魔法缓存",
+    "enable_gemini_magic_tool_delivery": "Gemini 魔法工具交付",
     "enable_openai_magic_cache": "OpenAI 魔法缓存",
     "endpoints": "端点地址映射",
     "fallback_mode": "模型回退方式",
@@ -170,10 +171,9 @@
     "international": "国际版",
     "issuer": "身份认证地址",
     "locale": "语言区域",
-    "low_priority": "低优先级模式",
-    "extended_usage": "额度宽限",
     "client_identity": "客户端身份",
     "identity_system_block": "身份 system 块",
+    "agent_kind": "Agent 类型",
     "location": "部署位置",
     "login_provider": "登录服务",
     "management_base_url": "管理 API 地址",
@@ -224,6 +224,8 @@
     "models": "指定模型",
     "cli": "Claude Code CLI",
     "agent_sdk": "Claude Agent SDK",
+    "custom_agent": "自定义 agent",
+    "antigravity": "Antigravity 内置 agent",
     "individual": "个人",
     "business": "商业",
     "enterprise": "企业",
@@ -278,6 +280,8 @@
   "providerForm": {
     "inheritGlobalTimeout": "留空继承全局设置",
     "autoRefreshModels": "从上游刷新模型候选",
+    "autoRefreshModelsPattern": "仅拉取匹配的模型",
+    "autoRefreshModelsPatternHint": "正则表达式，逐个匹配上游模型名，支持前瞻/后顾。留空则拉取全部模型。已保存的模型不会被删除。",
     "dynamicAddress": "根据渠道设置或凭证自动选择",
     "displayName": "显示名",
     "routeName": "路由名",
@@ -810,7 +814,7 @@
     "authorizationKey": "登录密钥",
     "commandCodeKeyHelp": "在 Command Code 官网授权后，从官网“复制 API key”页面复制登录密钥并粘贴到下方。如浏览器询问本地网络权限，可以拒绝。GProxy 可以部署在远程服务器，无需安装 CLI。",
     "authorizationCode": "授权码",
-    "callbackHelp": "授权后从地址栏复制完整回调 URL，包含 code 和 state。本机回调页面可能无法打开，但地址中仍包含授权结果。",
+    "callbackHelp": "授权后从地址栏复制完整回调 URL，包含 code 和 state。本机回调页面可能无法打开，但地址中仍包含授权结果。如果页面只显示一段可复制的授权码（code#state），原样粘贴即可。",
     "callbackUrl": "完整回调 URL",
     "completeLogin": "完成登录",
     "waiting": "等待授权…",
@@ -899,6 +903,10 @@
     "queryResetEligibility": "查询重置资格",
     "resetEligibility": "重置资格",
     "resetText": {
+      "Gemini models 5h window": "Gemini 模型 · 5小时额度",
+      "Gemini models weekly window": "Gemini 模型 · 每周额度",
+      "Claude and GPT models 5h window": "Claude 与 GPT 模型 · 5小时额度",
+      "Claude and GPT models weekly window": "Claude 与 GPT 模型 · 每周额度",
       "5-hour reset": "5 小时重置",
       "Weekly reset": "周额度重置",
       "Full reset": "完整重置",
@@ -923,6 +931,8 @@
     "expiresAt": "到期",
     "scopedWeeklyQuota": "{{scope}} · 7天额度",
     "resetReasons": {
+      "usage_below_threshold": "用量尚未达到这张重置卡的使用门槛。",
+      "plan_manager_only": "只有套餐管理员可以使用这张重置卡。",
       "no_fable_usage": "本周没有可返还的 Fable 用量。",
       "cli_version": "客户端版本不符合资格，尚不能确定重置卡数量。",
       "no_grant": "没有可用的赠送重置卡。",
@@ -1103,7 +1113,30 @@
   "modelRoutes": {
     "modelsFallback": "上游模型刷新失败，已回退到保存的模型；仍可手动输入任意模型 ID。",
     "modelsLoading": "正在加载上游模型…",
-    "modelName": "模型名称"
+    "modelName": "模型名称",
+    "newRoute": "新建路由",
+    "empty": "还没有模型路由。",
+    "create": "创建",
+    "discard": "放弃修改",
+    "deleteRoute": "删除路由",
+    "sticky": "会话粘性",
+    "members": "成员",
+    "noMembers": "没有成员",
+    "tierTitle": "第 {{n}} 层",
+    "newTier": "新的一层",
+    "addTo": "添加到",
+    "addMember": "添加",
+    "duplicateMember": "这个供应商的这个模型已经在路由里了。",
+    "moveUp": "移到上一层",
+    "moveDown": "移到下一层",
+    "memberEnabled": "启用 {{name}}",
+    "routeEnabled": "启用路由 {{name}}",
+    "providerMissing": "供应商不存在",
+    "providerDisabled": "供应商已停用，不会被使用",
+    "unsaved": "未保存",
+    "weightHintWeighted": "在同一层内按权重比例分配请求。",
+    "weightHintFailover": "同一层内权重高的先尝试。",
+    "thenTier": "然后"
   },
   "setup": {
     "connection": "实例设置",
@@ -1166,6 +1199,7 @@
     "tokens": "每行一个 API Key",
     "input": "凭据内容",
     "jsonHint": "粘贴 JSON 数组、单个对象或 JSONL（每行一个对象）。每个对象是凭据 secret，也可使用 {\"label\":\"账户名称\",\"secret\":{...}} 包装。字段按原样保留。",
+    "cookiesHint": "导入多个账号时，把各账号的导出依次粘贴在一起，或每行一个 Cookie Header；每个账号保存为一个凭证。",
     "tokensHint": "每行一个 API Key，忽略空行及以 # 开头的行。",
     "summary": "可导入 {{count}} 条 · 本批重复 {{duplicates}} 条 · 错误 {{errors}} 条",
     "errorAt": "第 {{index}} 项 / 行：{{reason}}",
@@ -1198,6 +1232,12 @@
       "action": "赞助 LeenHawk"
     },
     "documentation": "使用文档"
+  },
+  "privacyConsent": {
+    "title": "隐私说明",
+    "intro": "使用 GPROXY 前，请阅读以下隐私说明。点击“同意”后继续使用；点击“不同意”将退出应用。",
+    "agree": "同意",
+    "decline": "不同意并退出"
   },
   "shellPreferences": {
     "privacyNotice": "隐私说明",
@@ -1270,5 +1310,19 @@
     "noCredentials": "还没有任何凭证",
     "noMatch": "没有符合条件的凭证",
     "open": "查看凭证用量"
+  },
+  "mcp": {
+    "tools": "工具",
+    "toolCalls": "工具调用",
+    "scope": "授权范围",
+    "declaredNature": "声明性质",
+    "nature": "性质",
+    "override": "覆盖",
+    "declared": "按声明",
+    "natures": {
+      "read": "只读",
+      "write": "写入",
+      "destructive": "破坏性"
+    }
   }
 }

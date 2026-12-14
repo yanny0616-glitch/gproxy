@@ -1,12 +1,9 @@
 //! Claude Code: a Claude.ai subscription used through the OAuth surface of
 //! `api.anthropic.com`, the way the Claude Code CLI uses it.
 //!
-//! Wire facts follow the Claude Code CLI (`samples/claude-code-2.1.326`,
-//! audited in `design/claudecode-2.1.326.md`):
+//! Wire facts follow Claude Code 2.1.346 (release binary and native captures):
 //! PKCE authorization at `claude.com/cai/oauth/authorize`, token exchange and
-//! refresh at `platform.claude.com/v1/oauth/token` (JSON bodies), a cookie
-//! login that mints the same OAuth tokens through `claude.ai/api/bootstrap`
-//! and `api.anthropic.com/v1/oauth/{org}/authorize`, Messages at
+//! refresh at `platform.claude.com/v1/oauth/token` (JSON bodies), Messages at
 //! `{base}/v1/messages?beta=true` with the `oauth-2025-04-20` beta, the
 //! CLI's identity headers and its request hygiene (billing system block,
 //! `metadata.user_id`, cache-control repair, sampling and prefill fixes),
@@ -18,28 +15,21 @@
 //! The credential secret is an `OAuthCredential`; account facts a login
 //! discovers (`account_uuid`, `device_id`, plan tiers, email) travel in
 //! `provider_fields` and, once the host persists them, in the credential's
-//! metadata. A cookie initialization additionally keeps the normalized `cookie` at the
-//! top level of the secret so a refresh can re-mint tokens without a refresh
-//! token.
+//! metadata.
 
 mod cch;
-mod cookie;
 mod hygiene;
 mod quota;
 mod reset;
 mod services;
-mod usage_limit;
 
 pub use services::{KIND_FILE, KIND_PLUGIN, KIND_SKILL, service_routes};
 
 use crate::OutboundClient;
 use crate::channel::{
-    AuthorizationCode, AuthorizationRequest, AuthorizationStart, BaseChannel, ChannelCapabilities,
-    ChannelDescriptor, ChannelError, ChannelHeaders, ChannelServices, ConfigKey, ConfigKeyKind,
-    CredentialRefresh, CredentialUpdate, CredentialView, HOST_CONFIG_KEYS, HeaderAllowlist,
-    LoginContext, LoginMode, OAuthAuthorizationCode, OAuthCredential, OperationContext,
-    OperationFuture, PrepareContext, ProviderView, QuotaHeaders, QuotaModel, QuotaQuery,
-    QuotaReset, RefreshContext, forwardable,
+    BaseChannel, ChannelCapabilities, ChannelDescriptor, ChannelHeaders, ChannelServices,
+    HOST_CONFIG_KEYS, HeaderAllowlist, OperationContext, PrepareContext, QuotaHeaders, QuotaModel,
+    QuotaQuery, QuotaReset, forwardable,
 };
 pub use crate::channels::shared::claude_fallback::FallbackMode;
 use crate::channels::shared::{cache, claude_fallback, claude_images};
@@ -47,6 +37,12 @@ use gproxy_client::{Backend, ConnectionConfig};
 use gproxy_protocol::{
     Dialect, HttpBody, Operation, OperationKey, WireRequest, WireResponse, capability::StateWrite,
     connection::Bytes,
+};
+use gproxy_upstream::{
+    AcquiredCredential, AuthorizationCode, AuthorizationRequest, AuthorizationStart, ConfigKey,
+    ConfigKeyKind, CredentialRefresh, CredentialUpdate, CredentialView, LoginContext, LoginMode,
+    LoginVariant, OAuthAuthorizationCode, OAuthCredential, ProviderView, RefreshContext, RefreshReason,
+    UpstreamError, UpstreamFuture, UpstreamKind,
 };
 use http::{HeaderMap, HeaderName, HeaderValue, Method, StatusCode, header};
 use serde::Deserialize;
@@ -56,8 +52,6 @@ use std::collections::BTreeMap;
 
 pub const ID: &str = "claudecode";
 pub const DEFAULT_BASE_URL: &str = "https://api.anthropic.com";
-/// The claude.ai origin the cookie initialization bootstraps against (v3 `auth.rs`).
-pub const DEFAULT_CLAUDE_AI_URL: &str = "https://claude.ai";
 /// v3 `login.rs` and the CLI's `AUTHORIZE_URL`.
 pub const DEFAULT_AUTHORIZE_URL: &str = "https://claude.com/cai/oauth/authorize";
 /// v3 `auth.rs` `TOKEN_URL`; the CLI moved here from api.anthropic.com.
@@ -67,10 +61,10 @@ pub const DEFAULT_REDIRECT_URI: &str = "https://platform.claude.com/oauth/code/c
 pub const DEFAULT_CLIENT_ID: &str = "9d1c250a-e61b-44d9-88ed-5944d1962f5e";
 /// Default refresh scopes verified against CLI 2.1.318, including plugins.
 pub const OAUTH_SCOPE: &str = "user:profile user:inference user:sessions:claude_code user:mcp_servers user:file_upload user:plugins";
-/// CLI 2.1.326 login also requests organization key creation and privacy consent.
+/// Interactive Claude.ai login also offers the organization settings grant.
 pub const LOGIN_SCOPE: &str = concat!(
     "org:create_api_key ",
-    "user:profile user:inference user:sessions:claude_code user:mcp_servers user:file_upload user:plugins user:privacy_consents:write"
+    "user:profile user:inference user:sessions:claude_code user:mcp_servers user:file_upload user:plugins user:privacy_consents:write org:desktop_config"
 );
 pub const OAUTH_BETA: &str = "oauth-2025-04-20";
 /// The betas Claude Code 2.1.318 sends on a main-loop Messages call before
@@ -84,18 +78,17 @@ pub const OAUTH_BETA: &str = "oauth-2025-04-20";
 /// these; the betas a feature in the body calls for are added from the body
 /// as for any client (`hygiene`).
 const MAIN_LOOP_BETAS: &str = "claude-code-20250219,oauth-2025-04-20,interleaved-thinking-2025-05-14,context-management-2025-06-27,prompt-caching-scope-2026-01-05,tool-provenance-2026-10-26";
-/// The CLI version the channel impersonates. Protocol behavior was audited in
-/// `design/claudecode-2.1.326.md` against the release binary and local capture.
-pub const CLI_VERSION: &str = "2.1.326";
-pub const CLI_USER_AGENT: &str = "claude-cli/2.1.326 (external, cli)";
+/// The Claude Code release used for request shaping and client identification.
+pub const CLI_VERSION: &str = "2.1.346";
+pub const CLI_USER_AGENT: &str = "claude-cli/2.1.346 (external, cli)";
 /// The `@anthropic-ai/claude-agent-sdk` release that bundles `CLI_VERSION`
-/// (npm 0.3.326 pins Claude Code 2.1.326). The SDK spawns that CLI with
+/// (npm 0.3.346 pins Claude Code 2.1.346). The SDK spawns that CLI with
 /// `CLAUDE_CODE_ENTRYPOINT=sdk-ts` and `CLAUDE_AGENT_SDK_VERSION` set.
-pub const AGENT_SDK_VERSION: &str = "0.3.326";
+pub const AGENT_SDK_VERSION: &str = "0.3.346";
 /// What the CLI's `wU` builds under the TypeScript Agent SDK.
-pub const AGENT_SDK_USER_AGENT: &str = "claude-cli/2.1.326 (external, sdk-ts, agent-sdk/0.3.326)";
+pub const AGENT_SDK_USER_AGENT: &str = "claude-cli/2.1.346 (external, sdk-ts, agent-sdk/0.3.346)";
 /// The profile and roles calls use the CLI's axios client with this agent.
-const PROFILE_USER_AGENT: &str = "claude-code/2.1.326";
+const PROFILE_USER_AGENT: &str = "claude-code/2.1.346";
 pub const ANTHROPIC_VERSION: &str = gproxy_protocol::claude::API_VERSION;
 /// The CLI posts to the token endpoint through axios (2.1.318 capture).
 const TOKEN_USER_AGENT: &str = "axios/1.15.2";
@@ -108,6 +101,24 @@ const PRESERVED_SCOPES: &[&str] = &[
     "user:projects:write",
     "user:privacy_consents:write",
 ];
+const LOGIN_REFRESH_LIFETIME_SECS: i64 = 30 * 24 * 60 * 60;
+/// The login variant `claude setup-token` runs: an inference-only grant whose
+/// access token lives a year and comes without a refresh token.
+pub const SETUP_TOKEN_VARIANT: &str = "setup_token";
+/// The ordinary interactive login (`claude /login`), and the default.
+pub const CLAUDE_AI_VARIANT: &str = "claude_ai";
+/// The one scope `setup-token` asks for (CLI 2.1.337 `jD`).
+pub const SETUP_TOKEN_SCOPE: &str = "user:inference";
+/// The lifetime `setup-token` requests in the exchange (CLI 2.1.337 `tXe`).
+pub const SETUP_TOKEN_LIFETIME_SECS: i64 = 365 * 24 * 60 * 60;
+/// The stored type of a long-lived token, pasted or minted by the
+/// `setup_token` login: `{"api_key": "sk-ant-oat01-..."}`. It is still a
+/// subscription bearer, not a Console API key.
+pub const LONG_LIVED_KIND: &str = "api_key";
+/// The prefix of a Claude.ai OAuth access token.
+const OAUTH_TOKEN_PREFIX: &str = "sk-ant-oat";
+/// The prefix of a Console API key, which belongs to the `claudeapi` channel.
+const CONSOLE_KEY_PREFIX: &str = "sk-ant-api";
 const DEFAULT_EXPIRES_IN_SECS: i64 = 3600;
 /// Twenty-minute buckets for the derived session id (v3 `auth.rs`).
 const SESSION_WINDOW_MS: i64 = 20 * 60 * 1000;
@@ -118,8 +129,6 @@ const SESSION_WINDOW_MS: i64 = 20 * 60 * 1000;
 pub struct ClaudecodeConfig {
     pub authorize_url: String,
     pub token_url: String,
-    /// The claude.ai origin the cookie initialization talks to.
-    pub claude_ai_url: String,
     /// Static headers added to every backend request.
     pub headers: BTreeMap<String, String>,
     /// Place `cache_control` where a client embeds a magic cache string in
@@ -130,12 +139,6 @@ pub struct ClaudecodeConfig {
     pub fallback_mode: FallbackMode,
     /// Ordered fallback models; at most three are sent.
     pub fallback_models: Vec<String>,
-    /// Accept a first-party lower-priority offer after a five-hour rejection,
-    /// then wait/retry capacity failures with the CLI's bounds. Off by default.
-    pub low_priority: bool,
-    /// Request the CLI's extended grace for tool-result continuations when
-    /// extra usage is not known to be enabled. Off by default.
-    pub extended_usage: bool,
     /// Which first-party client the requests present as.
     pub client_identity: ClientIdentity,
     /// Place the CLI's identity system block (`You are Claude Code, ...` or
@@ -157,7 +160,7 @@ pub enum ClientIdentity {
     /// user agent and billing entrypoint are kept.
     #[default]
     Cli,
-    /// The Claude Agent SDK (`sdk-ts`). Only an Agent SDK user agent from
+    /// The Claude Agent SDK (`sdk-*`). Only an Agent SDK user agent from
     /// the client is kept; the billing block follows it.
     AgentSdk,
 }
@@ -183,7 +186,9 @@ impl ClientIdentity {
             .filter(|value| {
                 parse_cli_user_agent(value).is_some_and(|ua| match self {
                     Self::Cli => true,
-                    Self::AgentSdk => ua.agent_sdk && matches!(ua.entrypoint, "sdk-ts" | "sdk-py"),
+                    Self::AgentSdk => {
+                        ua.agent_sdk && matches!(ua.entrypoint, "sdk-ts" | "sdk-py" | "sdk-cli")
+                    }
                 })
             })
             .unwrap_or(self.default_user_agent())
@@ -204,13 +209,10 @@ impl Default for ClaudecodeConfig {
         Self {
             authorize_url: DEFAULT_AUTHORIZE_URL.into(),
             token_url: DEFAULT_TOKEN_URL.into(),
-            claude_ai_url: DEFAULT_CLAUDE_AI_URL.into(),
             headers: BTreeMap::new(),
             enable_claude_magic_cache: false,
             fallback_mode: FallbackMode::Off,
             fallback_models: Vec::new(),
-            low_priority: false,
-            extended_usage: false,
             client_identity: ClientIdentity::Cli,
             identity_system_block: false,
         }
@@ -218,9 +220,9 @@ impl Default for ClaudecodeConfig {
 }
 
 impl ClaudecodeConfig {
-    pub fn from_view(provider: ProviderView<'_>) -> Result<Self, ChannelError> {
+    pub fn from_view(provider: ProviderView<'_>) -> Result<Self, UpstreamError> {
         serde_json::from_value(provider.config.clone())
-            .map_err(|error| ChannelError::InvalidConfig(error.to_string()))
+            .map_err(|error| UpstreamError::InvalidConfig(error.to_string()))
     }
 }
 
@@ -240,16 +242,16 @@ pub fn default_connection() -> ConnectionConfig {
     }
 }
 
-fn invalid_config(message: impl Into<String>) -> ChannelError {
-    ChannelError::InvalidConfig(message.into())
+fn invalid_config(message: impl Into<String>) -> UpstreamError {
+    UpstreamError::InvalidConfig(message.into())
 }
 
-fn invalid_response(message: impl Into<String>) -> ChannelError {
-    ChannelError::InvalidResponse(message.into())
+fn invalid_response(message: impl Into<String>) -> UpstreamError {
+    UpstreamError::InvalidResponse(message.into())
 }
 
-fn header_value(value: &str) -> Result<HeaderValue, ChannelError> {
-    HeaderValue::from_str(value).map_err(|_| ChannelError::InvalidCredential)
+fn header_value(value: &str) -> Result<HeaderValue, UpstreamError> {
+    HeaderValue::from_str(value).map_err(|_| UpstreamError::InvalidCredential)
 }
 
 fn base_url(provider: ProviderView<'_>) -> String {
@@ -307,6 +309,7 @@ fn derive_device_id(fields: &BTreeMap<String, Value>, secret: &Value) -> String 
         .or_else(|| non_empty(secret.get("account_uuid")))
         .or_else(|| non_empty(secret.get("refresh_token")))
         .or_else(|| non_empty(secret.get("access_token")))
+        .or_else(|| non_empty(secret.get("api_key")))
         .unwrap_or_default();
     hex(Sha256::digest(format!("claudecode-device:{seed}").as_bytes()).as_slice())
 }
@@ -318,9 +321,11 @@ struct Account<'a> {
     account_uuid: Option<String>,
 }
 
-fn account<'a>(credential: &CredentialView<'a>) -> Result<Account<'a>, ChannelError> {
-    let access_token =
-        non_empty(credential.secret.get("access_token")).ok_or(ChannelError::InvalidCredential)?;
+fn account<'a>(credential: &CredentialView<'a>) -> Result<Account<'a>, UpstreamError> {
+    // A long-lived token is stored as `api_key` and sent the same way.
+    let access_token = non_empty(credential.secret.get("access_token"))
+        .or_else(|| non_empty(credential.secret.get("api_key")))
+        .ok_or(UpstreamError::InvalidCredential)?;
     let account_uuid = fact(credential, "account_uuid").map(str::to_owned);
     let device_id = fact(credential, "device_id")
         .map(str::to_owned)
@@ -376,12 +381,16 @@ fn prev_req_key(session: &str) -> String {
 
 // --------------------------------------------------------------- headers
 
+/// The lower-priority usage lane the CLI retired in 2.1.346. The channel no
+/// longer offers it, but still strips the header so a client cannot smuggle
+/// the retired mode onto an api.anthropic.com call.
+pub(super) const USAGE_LIMIT_HEADER: &str = "anthropic-usage-limit";
+
 /// What the Claude Code CLI itself sends and the channel reads as hints (its
 /// beta list, session id in either spelling, its user agent). A provider
 /// allow-list never hides these from the channel.
 pub const CLI_HEADERS: ChannelHeaders = ChannelHeaders {
     names: &[
-        usage_limit::HEADER,
         "anthropic-beta",
         "x-claude-code-session-id",
         "x-claude-code-request-class",
@@ -395,7 +404,7 @@ pub const CLI_HEADERS: ChannelHeaders = ChannelHeaders {
 /// Headers the channel sets itself; a client cannot supply them. Cookies are
 /// claude.ai identity and never belong on an api.anthropic.com call.
 const CHANNEL_HEADERS: &[&str] = &[
-    usage_limit::HEADER,
+    USAGE_LIMIT_HEADER,
     "anthropic-version",
     "anthropic-beta",
     "anthropic-dangerous-direct-browser-access",
@@ -548,7 +557,7 @@ fn apply_headers(
     access_token: &str,
     session_id: &str,
     user_agent: &str,
-) -> Result<(), ChannelError> {
+) -> Result<(), UpstreamError> {
     headers.insert(
         header::AUTHORIZATION,
         header_value(&format!("Bearer {access_token}"))?,
@@ -609,8 +618,8 @@ fn is_messages(operation: Operation) -> bool {
     )
 }
 
-fn unsupported(operation: Operation) -> ChannelError {
-    ChannelError::UnsupportedOperation(gproxy_protocol::OperationKey {
+fn unsupported(operation: Operation) -> UpstreamError {
+    UpstreamError::UnsupportedOperation(gproxy_protocol::OperationKey {
         operation,
         dialect: Dialect::Claude,
     })
@@ -618,7 +627,7 @@ fn unsupported(operation: Operation) -> ChannelError {
 
 /// The native path (v3 `prepare.rs`). The client's `/v1/models/{model}`
 /// path is kept for GetModel because the model id lives only there.
-fn operation_path(operation: Operation, request_path: &str) -> Result<String, ChannelError> {
+fn operation_path(operation: Operation, request_path: &str) -> Result<String, UpstreamError> {
     Ok(match operation {
         Operation::ListModels => "/v1/models".into(),
         Operation::GetModel => {
@@ -667,19 +676,121 @@ fn client_header<'a>(
     headers.get(&name)?.to_str().ok()
 }
 
-impl BaseChannel for Claudecode {
+impl UpstreamKind for Claudecode {
     fn id(&self) -> &'static str {
         ID
     }
 
-    /// A Claude.ai subscription through the CLI: PKCE or a claude.ai cookie to
-    /// log in, a refreshable token, unified rate-limit windows, and the CLI's
-    /// own non-protocol endpoints.
+    fn default_connection(&self) -> Option<ConnectionConfig> {
+        Some(default_connection())
+    }
+
+    fn validate_credential_secret(&self, secret: &Value) -> Result<(), UpstreamError> {
+        if let Some(key) = non_empty(secret.get("api_key")) {
+            return validate_long_lived(key);
+        }
+        if non_empty(secret.get("access_token")).is_some()
+            || non_empty(secret.get("refresh_token")).is_some()
+        {
+            Ok(())
+        } else {
+            Err(UpstreamError::InvalidCredential)
+        }
+    }
+
+    /// A long-lived token's expiry is not readable from the token; the
+    /// operator's value (or none) stands.
+    fn initial_credential_expiry(&self, secret: &Value) -> Option<i64> {
+        if non_empty(secret.get("api_key")).is_some() {
+            None
+        } else if non_empty(secret.get("access_token")).is_none() {
+            Some(0)
+        } else {
+            secret.get("expires_at_ms").and_then(Value::as_i64)
+        }
+    }
+
+    fn credential_refresh(&self) -> Option<&dyn CredentialRefresh> {
+        Some(self)
+    }
+
+    fn oauth_authorization_code(&self) -> Option<&dyn OAuthAuthorizationCode> {
+        Some(self)
+    }
+
+    fn credential_kinds(&self) -> Vec<&'static str> {
+        vec!["oauth", LONG_LIVED_KIND]
+    }
+
+    /// `/login` and `setup-token`: the same PKCE flow, one refreshable and
+    /// one a year-long inference-only token.
+    fn login_variants(&self) -> Vec<LoginVariant> {
+        vec![
+            LoginVariant {
+                id: CLAUDE_AI_VARIANT,
+                label: "Claude account",
+                mode: LoginMode::AuthorizationCode,
+            },
+            LoginVariant {
+                id: SETUP_TOKEN_VARIANT,
+                label: "Long-lived token (1 year)",
+                mode: LoginMode::AuthorizationCode,
+            },
+        ]
+    }
+
+    /// A `setup_token` login is kept in the pasted shape, so both ways of
+    /// adding a long-lived token make the same row.
+    fn acquired_credential(
+        &self,
+        variant: Option<&str>,
+        credential: OAuthCredential,
+    ) -> AcquiredCredential {
+        if variant != Some(SETUP_TOKEN_VARIANT) {
+            return credential.into();
+        }
+        AcquiredCredential {
+            secret: json!({ "api_key": credential.access_token }),
+            expires_at_ms: credential.expires_at_ms,
+            metadata: Value::Object(credential.provider_fields.into_iter().collect()),
+            auth_kind: Some(LONG_LIVED_KIND.to_owned()),
+        }
+    }
+}
+
+/// A long-lived token is a Claude.ai OAuth access token. A Console key
+/// pasted here would 401 on every request, so it is refused with the
+/// channel it belongs to.
+fn validate_long_lived(key: &str) -> Result<(), UpstreamError> {
+    if key.starts_with(CONSOLE_KEY_PREFIX) {
+        return Err(UpstreamError::InvalidRequest(
+            "this is an Anthropic Console API key; add it to a claudeapi provider".into(),
+        ));
+    }
+    if !key.starts_with(OAUTH_TOKEN_PREFIX) || key.chars().any(char::is_whitespace) {
+        return Err(UpstreamError::InvalidRequest(
+            "expected a long-lived token from `claude setup-token` (sk-ant-oat...)".into(),
+        ));
+    }
+    Ok(())
+}
+
+/// Whether the credential is a long-lived inference-only token, which has
+/// no refresh token and no access to the profile or usage endpoints.
+pub(super) fn is_long_lived(credential: &CredentialView<'_>) -> bool {
+    credential.auth_kind == LONG_LIVED_KIND
+}
+
+impl BaseChannel for Claudecode {
+    /// A Claude.ai subscription through the CLI: PKCE login, a refreshable
+    /// token, unified rate-limit windows, and the CLI's own non-protocol
+    /// endpoints.
     fn descriptor(&self) -> ChannelDescriptor {
         ChannelDescriptor {
             id: ID,
             display_name: "Claude Code (Claude.ai)",
-            credential_kinds: vec!["oauth"],
+            credential_kinds: self.credential_kinds(),
+            login_variants: self.login_variants(),
             login_modes: vec![LoginMode::AuthorizationCode],
             capabilities: ChannelCapabilities {
                 refresh: true,
@@ -706,11 +817,6 @@ impl BaseChannel for Claudecode {
                     "OAuth token endpoint used by the code exchange and by refresh.",
                 ).with_placeholder(DEFAULT_TOKEN_URL),
                 ConfigKey::optional(
-                    "claude_ai_url",
-                    ConfigKeyKind::String,
-                    "The claude.ai origin the cookie initialization talks to.",
-                ).with_placeholder(DEFAULT_CLAUDE_AI_URL),
-                ConfigKey::optional(
                     "headers",
                     ConfigKeyKind::HeaderList,
                     "Static headers added to every backend request.",
@@ -731,19 +837,9 @@ impl BaseChannel for Claudecode {
                     "Turn a client's magic cache string in a Messages or count_tokens body into cache_control.",
                 ),
                 ConfigKey::optional(
-                    "low_priority",
-                    ConfigKeyKind::Bool,
-                    "Accept lower-priority offers after a full 5h window and wait for capacity like Claude Code. Off by default; the server decides eligibility and budget.",
-                ),
-                ConfigKey::optional(
-                    "extended_usage",
-                    ConfigKeyKind::Bool,
-                    "Request extended usage grace for tool-result continuations unless paid extra usage is enabled. Off by default; the server decides whether grace is available.",
-                ),
-                ConfigKey::optional(
                     "client_identity",
                     ConfigKeyKind::String,
-                    "Client to present as: cli (default, interactive Claude Code) or agent_sdk (Claude Agent SDK: sdk-ts user agent and SDK billing turn fields).",
+                    "Client to present as: cli (default, interactive Claude Code) or agent_sdk (Claude Agent SDK: an sdk-* user agent and SDK billing turn fields).",
                 ),
                 ConfigKey::optional(
                     "identity_system_block",
@@ -757,20 +853,6 @@ impl BaseChannel for Claudecode {
         }
     }
 
-    fn default_connection(&self) -> Option<ConnectionConfig> {
-        Some(default_connection())
-    }
-
-    fn default_connection_for(
-        &self,
-        purpose: crate::channel::ConnectionPurpose,
-    ) -> Option<ConnectionConfig> {
-        Some(match purpose {
-            crate::channel::ConnectionPurpose::Request => default_connection(),
-            crate::channel::ConnectionPurpose::Browser => super::shared::browser_connection(),
-        })
-    }
-
     fn native_dialects(&self, _provider: ProviderView<'_>, operation: Operation) -> Vec<Dialect> {
         match operation {
             Operation::GenerateContent
@@ -782,7 +864,7 @@ impl BaseChannel for Claudecode {
         }
     }
 
-    fn prepare(&self, ctx: PrepareContext<'_>) -> Result<http::Request<HttpBody>, ChannelError> {
+    fn prepare(&self, ctx: PrepareContext<'_>) -> Result<http::Request<HttpBody>, UpstreamError> {
         self.prepare_with(ctx, None)
     }
 
@@ -792,44 +874,17 @@ impl BaseChannel for Claudecode {
     fn generate_content<'a>(
         &'a self,
         context: OperationContext<'a>,
-    ) -> OperationFuture<'a, WireResponse<HttpBody>> {
+    ) -> UpstreamFuture<'a, WireResponse<HttpBody>> {
         Box::pin(self.messages_http(Operation::GenerateContent, context))
     }
 
     fn stream_generate_content<'a>(
         &'a self,
         context: OperationContext<'a>,
-    ) -> OperationFuture<'a, WireResponse<HttpBody>> {
+    ) -> UpstreamFuture<'a, WireResponse<HttpBody>> {
         Box::pin(self.messages_http(Operation::StreamGenerateContent, context))
     }
 
-    fn validate_credential_secret(&self, secret: &Value) -> Result<(), ChannelError> {
-        if non_empty(secret.get("access_token")).is_some()
-            || non_empty(secret.get("refresh_token")).is_some()
-            || non_empty(secret.get("cookie"))
-                .and_then(cookie::normalize)
-                .is_some()
-        {
-            Ok(())
-        } else {
-            Err(ChannelError::InvalidCredential)
-        }
-    }
-
-    fn initial_credential_expiry(&self, secret: &Value) -> Option<i64> {
-        if non_empty(secret.get("access_token")).is_none() {
-            Some(0)
-        } else {
-            secret.get("expires_at_ms").and_then(Value::as_i64)
-        }
-    }
-
-    fn credential_refresh(&self) -> Option<&dyn CredentialRefresh> {
-        Some(self)
-    }
-    fn oauth_authorization_code(&self) -> Option<&dyn OAuthAuthorizationCode> {
-        Some(self)
-    }
     fn quota_query(&self) -> Option<&dyn QuotaQuery> {
         Some(self)
     }
@@ -852,7 +907,7 @@ impl Claudecode {
         &self,
         ctx: PrepareContext<'_>,
         prev_req: Option<&str>,
-    ) -> Result<http::Request<HttpBody>, ChannelError> {
+    ) -> Result<http::Request<HttpBody>, UpstreamError> {
         let config = ClaudecodeConfig::from_view(ctx.provider)?;
         let account = account(&ctx.credential)?;
         let operation = ctx.operation.operation;
@@ -892,7 +947,6 @@ impl Claudecode {
         ));
         let client_beta = client_header(&source, allowlist.as_ref(), "anthropic-beta")
             .and_then(|value| HeaderValue::from_str(value).ok());
-        let mut usage_mode = usage_limit::requested_mode(&source, &config);
         let mut headers = forwardable(&source, allowlist.as_ref(), CHANNEL_HEADERS);
         // 2.1.326 distinguishes first-party main, blocking-subagent, background-task,
         // summary-extraction and followup-generation calls. Keep native hints;
@@ -936,13 +990,6 @@ impl Claudecode {
             HttpBody::Bytes(bytes) if is_messages(operation) => {
                 match hygiene::json_object(&bytes) {
                     Some(mut value) => {
-                        if usage_mode.is_none()
-                            && config.extended_usage
-                            && usage_limit::is_continuation(&value)
-                            && !usage_limit::paid_usage_enabled(&ctx.credential)
-                        {
-                            usage_mode = Some(usage_limit::Mode::Extended);
-                        }
                         claude_images::fit(&mut value, false);
                         hygiene::messages(
                             &mut value,
@@ -991,14 +1038,6 @@ impl Claudecode {
             &session,
             user_agent,
         )?;
-        usage_limit::set_mode(
-            &mut headers,
-            if is_messages(operation) {
-                usage_mode
-            } else {
-                None
-            },
-        );
         let mut builder = http::Request::builder().method(method).uri(uri);
         if let Some(map) = builder.headers_mut() {
             *map = headers;
@@ -1012,9 +1051,7 @@ impl Claudecode {
         &self,
         operation: Operation,
         ctx: OperationContext<'_>,
-    ) -> Result<WireResponse<HttpBody>, ChannelError> {
-        let config = ClaudecodeConfig::from_view(ctx.provider)?;
-        let explicit_usage = usage_limit::requested_mode(&ctx.request.headers, &config).is_some();
+    ) -> Result<WireResponse<HttpBody>, UpstreamError> {
         let account = account(&ctx.credential)?;
         let allowlist = HeaderAllowlist::from_view_for(ctx.provider, CLI_HEADERS)?;
         let session = session_id(
@@ -1042,15 +1079,7 @@ impl Claudecode {
             },
             prev_req.as_deref(),
         )?;
-        let response = usage_limit::send(
-            &config,
-            ctx.client.as_ref(),
-            ctx.state.as_ref(),
-            &session,
-            request,
-            explicit_usage,
-        )
-        .await?;
+        let response = ctx.client.as_ref().send(request).await?;
         let request_id = response
             .headers
             .get("request-id")
@@ -1083,7 +1112,7 @@ impl Claudecode {
 
 // ---------------------------------------------------------------- tokens
 
-pub(super) async fn read_body(body: HttpBody) -> Result<Bytes, ChannelError> {
+pub(super) async fn read_body(body: HttpBody) -> Result<Bytes, UpstreamError> {
     crate::channel::read_body(body).await
 }
 
@@ -1093,7 +1122,7 @@ pub(super) async fn send(
     url: &str,
     headers: HeaderMap,
     body: Option<Vec<u8>>,
-) -> Result<(StatusCode, HeaderMap, Bytes), ChannelError> {
+) -> Result<(StatusCode, HeaderMap, Bytes), UpstreamError> {
     let mut builder = http::Request::builder().method(method).uri(url);
     if let Some(map) = builder.headers_mut() {
         *map = headers;
@@ -1205,7 +1234,7 @@ pub(super) fn credential_from_tokens(
     previous_refresh: Option<String>,
     previous_scopes: Vec<String>,
     mut fields: BTreeMap<String, Value>,
-) -> Result<OAuthCredential, ChannelError> {
+) -> Result<OAuthCredential, UpstreamError> {
     let access_token = tokens
         .access_token
         .filter(|t| !t.trim().is_empty())
@@ -1266,18 +1295,9 @@ pub(super) fn credential_from_tokens(
     })
 }
 
-/// The secret persisted for this channel: the OAuth credential plus, after a
-/// cookie initialization, the normalized claude.ai cookie.
-pub(super) fn secret_json(
-    credential: &OAuthCredential,
-    cookie: Option<&str>,
-) -> Result<Value, ChannelError> {
-    let mut secret =
-        serde_json::to_value(credential).map_err(|e| invalid_response(e.to_string()))?;
-    if let (Some(cookie), Some(object)) = (cookie, secret.as_object_mut()) {
-        object.insert("cookie".into(), Value::String(cookie.to_owned()));
-    }
-    Ok(secret)
+/// The secret persisted for this channel: the OAuth credential.
+pub(super) fn secret_json(credential: &OAuthCredential) -> Result<Value, UpstreamError> {
+    serde_json::to_value(credential).map_err(|e| invalid_response(e.to_string()))
 }
 
 /// Public account facts from `GET {base}/api/oauth/profile` (v3
@@ -1431,18 +1451,18 @@ fn token_error(body: &[u8]) -> (Option<String>, Option<String>) {
 /// A failed refresh classified as CLI 2.1.302 does (`nQ`, `NUr`): an
 /// `account_on_hold` grant error (400/401/403) and a 400/401 `invalid_grant`
 /// are definitive; anything else is a failed attempt the host retries later.
-fn refresh_failure(status: StatusCode, body: Bytes) -> ChannelError {
+fn refresh_failure(status: StatusCode, body: Bytes) -> UpstreamError {
     let (code, description) = token_error(&body);
     if matches!(status.as_u16(), 400 | 401 | 403)
         && matches!(code.as_deref(), Some("invalid_grant" | "access_denied"))
         && description.as_deref() == Some(ACCOUNT_ON_HOLD)
     {
-        return ChannelError::RefreshRejected(ACCOUNT_ON_HOLD.into());
+        return UpstreamError::RefreshRejected(ACCOUNT_ON_HOLD.into());
     }
     if matches!(status.as_u16(), 400 | 401) && code.as_deref() == Some("invalid_grant") {
-        return ChannelError::RefreshRejected("invalid_grant".into());
+        return UpstreamError::RefreshRejected("invalid_grant".into());
     }
-    ChannelError::UpstreamResponse { status, body }
+    UpstreamError::UpstreamResponse { status, body }
 }
 
 /// One JSON `refresh_token` grant with the given scope.
@@ -1451,7 +1471,7 @@ async fn request_refresh(
     token_url: &str,
     refresh_token: &str,
     scope: &str,
-) -> Result<(StatusCode, Bytes), ChannelError> {
+) -> Result<(StatusCode, Bytes), UpstreamError> {
     let body = ordered_json(&[
         ("grant_type", "refresh_token"),
         ("refresh_token", refresh_token),
@@ -1470,7 +1490,7 @@ impl OAuthAuthorizationCode for Claudecode {
         &'a self,
         context: LoginContext<'a>,
         request: AuthorizationRequest<'a>,
-    ) -> OperationFuture<'a, AuthorizationStart> {
+    ) -> UpstreamFuture<'a, AuthorizationStart> {
         Box::pin(async move {
             let config = ClaudecodeConfig::from_view(context.provider)?;
             let redirect_uri = if request.redirect_uri.trim().is_empty() {
@@ -1478,12 +1498,17 @@ impl OAuthAuthorizationCode for Claudecode {
             } else {
                 request.redirect_uri
             };
+            let scope = if context.variant == Some(SETUP_TOKEN_VARIANT) {
+                SETUP_TOKEN_SCOPE
+            } else {
+                LOGIN_SCOPE
+            };
             let query = form_encode(&[
                 ("code", "true"),
                 ("client_id", DEFAULT_CLIENT_ID),
                 ("response_type", "code"),
                 ("redirect_uri", redirect_uri),
-                ("scope", LOGIN_SCOPE),
+                ("scope", scope),
                 ("code_challenge", request.code_challenge),
                 ("code_challenge_method", "S256"),
                 ("state", request.state),
@@ -1503,10 +1528,11 @@ impl OAuthAuthorizationCode for Claudecode {
         &'a self,
         context: LoginContext<'a>,
         grant: AuthorizationCode<'a>,
-    ) -> OperationFuture<'a, OAuthCredential> {
+    ) -> UpstreamFuture<'a, OAuthCredential> {
         Box::pin(async move {
             let config = ClaudecodeConfig::from_view(context.provider)?;
-            let body = ordered_json(&[
+            let long_lived = context.variant == Some(SETUP_TOKEN_VARIANT);
+            let mut body = ordered_json(&[
                 ("grant_type", "authorization_code"),
                 ("code", grant.code),
                 ("redirect_uri", grant.redirect_uri),
@@ -1514,6 +1540,13 @@ impl OAuthAuthorizationCode for Claudecode {
                 ("code_verifier", grant.code_verifier),
                 ("state", grant.state),
             ]);
+            if long_lived {
+                // `setup-token` appends the lifetime as a number, last.
+                body.pop();
+                body.extend_from_slice(
+                    format!(",\"expires_in\":{SETUP_TOKEN_LIFETIME_SECS}}}").as_bytes(),
+                );
+            }
             let (status, _, bytes) = send(
                 context.client,
                 Method::POST,
@@ -1523,15 +1556,34 @@ impl OAuthAuthorizationCode for Claudecode {
             )
             .await?;
             if !status.is_success() {
-                return Err(ChannelError::UpstreamResponse {
+                return Err(UpstreamError::UpstreamResponse {
                     status,
                     body: bytes,
                 });
             }
-            let tokens: TokenResponse =
+            let mut tokens: TokenResponse =
                 serde_json::from_slice(&bytes).map_err(|e| invalid_response(e.to_string()))?;
-            if tokens.refresh_token.as_deref().is_none_or(str::is_empty) {
+            if long_lived {
+                // No refresh token and no grant deadline: the access token
+                // itself carries the year.
+                tokens.refresh_token = None;
+                tokens.refresh_token_expires_in = None;
+            } else if tokens.refresh_token.as_deref().is_none_or(str::is_empty) {
                 return Err(invalid_response("token response has no refresh_token"));
+            }
+            // A hybrid organization may return a settings grant that cannot run inference.
+            if let Some(scope) = tokens.scope.as_deref()
+                && scope.split_whitespace().any(|s| s == "org:desktop_config")
+                && !scope.split_whitespace().any(|s| s == "user:inference")
+            {
+                return Err(invalid_response(
+                    "organization settings login did not grant user:inference",
+                ));
+            }
+            if !long_lived {
+                tokens
+                    .refresh_token_expires_in
+                    .get_or_insert(LOGIN_REFRESH_LIFETIME_SECS);
             }
             let mut credential = credential_from_tokens(tokens, None, Vec::new(), BTreeMap::new())?;
             enrich_profile(
@@ -1547,45 +1599,48 @@ impl OAuthAuthorizationCode for Claudecode {
 }
 
 impl CredentialRefresh for Claudecode {
+    // A refresh cannot extend the grant deadline. Only access-token expiry calls for
+    // proactive refresh; polling the grant's last day would rotate on every request.
+    fn proactive_refresh_reason(
+        &self,
+        credential: CredentialView<'_>,
+        now_ms: i64,
+    ) -> Option<RefreshReason> {
+        credential
+            .expires_at_ms
+            .is_some_and(|expires| expires <= now_ms.saturating_add(300_000))
+            .then_some(RefreshReason::ProactiveExpiry)
+    }
+
     /// A suspended account keeps its refresh token for an appeal: remember
     /// the rejection for this version only, as the CLI does in memory.
     fn persist_rejection(&self, reason: &str) -> bool {
         reason != ACCOUNT_ON_HOLD
     }
 
+    /// A row left from the removed cookie login (a claude.ai `cookie` and no
+    /// refresh token) still counts, so `refresh` can retire it with a reason
+    /// the operator sees instead of letting it 401 silently at expiry.
     fn supports(&self, credential: &CredentialView<'_>) -> bool {
         non_empty(credential.secret.get("refresh_token")).is_some()
             || non_empty(credential.secret.get("cookie")).is_some()
     }
 
-    fn connection_purpose(
-        &self,
-        credential: &CredentialView<'_>,
-    ) -> crate::channel::ConnectionPurpose {
-        if non_empty(credential.secret.get("refresh_token")).is_none()
-            && non_empty(credential.secret.get("cookie")).is_some()
-        {
-            crate::channel::ConnectionPurpose::Browser
-        } else {
-            crate::channel::ConnectionPurpose::Request
-        }
-    }
-
     /// JSON `refresh_token` grant with the default scope plus any optional
-    /// scopes the credential already holds (v3 `auth.rs`). A credential that
-    /// only has a claude.ai cookie re-mints its tokens through the cookie.
-    fn refresh<'a>(&'a self, context: RefreshContext<'a>) -> OperationFuture<'a, CredentialUpdate> {
+    /// scopes the credential already holds (v3 `auth.rs`).
+    fn refresh<'a>(&'a self, context: RefreshContext<'a>) -> UpstreamFuture<'a, CredentialUpdate> {
         Box::pin(async move {
             let config = ClaudecodeConfig::from_view(context.provider)?;
             let secret = context.credential.secret;
-            let cookie = non_empty(secret.get("cookie"));
             let refresh_token = match non_empty(secret.get("refresh_token")) {
                 Some(token) => token,
-                None if cookie.is_some() => {
-                    return cookie::refresh(context, &config, cookie.unwrap_or_default()).await;
+                None if non_empty(secret.get("cookie")).is_some() => {
+                    return Err(UpstreamError::RefreshRejected(
+                        "claude.ai cookie login was removed (client attestation); sign in again with the OAuth login".into(),
+                    ));
                 }
                 None => {
-                    return Err(ChannelError::RefreshRejected(
+                    return Err(UpstreamError::RefreshRejected(
                         "credential has no refresh token".into(),
                     ));
                 }
@@ -1623,12 +1678,18 @@ impl CredentialRefresh for Claudecode {
             }
             let tokens: TokenResponse =
                 serde_json::from_slice(&bytes).map_err(|e| invalid_response(e.to_string()))?;
-            let credential = credential_from_tokens(
+            let mut credential = credential_from_tokens(
                 tokens,
                 Some(refresh_token.to_owned()),
                 stored,
                 previous_fields(secret),
             )?;
+            // The CLI caps rotations at the original grant deadline. A legacy
+            // login without a known deadline remains unknown until a new login.
+            credential.refresh_expires_at_ms = secret
+                .get("refresh_expires_at_ms")
+                .and_then(Value::as_i64)
+                .map(|prior| prior.min(credential.refresh_expires_at_ms.unwrap_or(prior)));
             Ok(CredentialUpdate {
                 metadata: Some({
                     let mut metadata = context
@@ -1641,7 +1702,7 @@ impl CredentialRefresh for Claudecode {
                     Value::Object(metadata)
                 }),
                 expires_at_ms: credential.expires_at_ms,
-                secret: secret_json(&credential, cookie)?,
+                secret: secret_json(&credential)?,
             })
         })
     }

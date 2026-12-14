@@ -1,7 +1,7 @@
 //! Provider configuration and the default Codex transport.
 
-use crate::channel::{ChannelError, ProviderView};
 use gproxy_client::{Backend, ConnectionConfig};
+use gproxy_upstream::{ProviderView, UpstreamError};
 use serde::Deserialize;
 use std::collections::BTreeMap;
 
@@ -20,10 +20,6 @@ pub struct CodexConfig {
     pub originator: String,
     /// Static headers added to every backend request.
     pub headers: BTreeMap<String, String>,
-    /// Place `prompt_cache_breakpoint` where a client embeds a magic cache
-    /// string in Responses bodies (`channels::shared::cache`). Off by
-    /// default; the strings are stripped either way.
-    pub enable_openai_magic_cache: bool,
     /// Give Responses calls from clients that are not the Codex CLI the
     /// CLI's session, thread, window and turn identity headers, and replay
     /// the backend's `x-codex-turn-state` within a turn (`identity.rs`).
@@ -38,16 +34,15 @@ impl Default for CodexConfig {
             issuer: DEFAULT_ISSUER.into(),
             originator: DEFAULT_ORIGINATOR.into(),
             headers: BTreeMap::new(),
-            enable_openai_magic_cache: false,
             synthesize_cli_identity: true,
         }
     }
 }
 
 impl CodexConfig {
-    pub fn from_view(provider: ProviderView<'_>) -> Result<Self, ChannelError> {
+    pub fn from_view(provider: ProviderView<'_>) -> Result<Self, UpstreamError> {
         serde_json::from_value(provider.config.clone())
-            .map_err(|error| ChannelError::InvalidConfig(error.to_string()))
+            .map_err(|error| UpstreamError::InvalidConfig(error.to_string()))
     }
 }
 

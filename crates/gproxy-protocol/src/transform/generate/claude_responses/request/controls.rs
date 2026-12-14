@@ -181,6 +181,16 @@ pub(super) fn to_claude(
     }
     for (present, name) in [
         (input.background.flatten() == Some(true), "background"),
+        (input.background_options.is_some(), "background_options"),
+        (input.image.is_some(), "image"),
+        (
+            input
+                .storage_routing
+                .as_ref()
+                .and_then(Option::as_ref)
+                .is_some(),
+            "storage_routing",
+        ),
         (
             input
                 .context_management
@@ -259,7 +269,9 @@ pub(super) fn to_claude(
                         cc::ThinkingDisabled::builder().build(),
                     ))
                 }
-                i::ReasoningEffort::Minimal | i::ReasoningEffort::Numeric(_) => {
+                i::ReasoningEffort::Minimal
+                | i::ReasoningEffort::Numeric(_)
+                | i::ReasoningEffort::Disabled => {
                     report.omitted("reasoning.effort", "Claude has no matching effort");
                 }
                 i::ReasoningEffort::Low
@@ -276,7 +288,8 @@ pub(super) fn to_claude(
                         // The enclosing arm includes only named Claude effort levels.
                         i::ReasoningEffort::None
                         | i::ReasoningEffort::Minimal
-                        | i::ReasoningEffort::Numeric(_) => unreachable!(),
+                        | i::ReasoningEffort::Numeric(_)
+                        | i::ReasoningEffort::Disabled => unreachable!(),
                     };
                     out.output_config = Some(cc::OutputConfig::builder().effort(effort).build());
                     let mut adaptive = cc::ThinkingAdaptive::builder().build();
@@ -305,7 +318,11 @@ pub(super) fn to_claude(
                     report.omitted("text.format", "Claude has no matching format");
                 }
                 i::TextFormat::JsonSchema(schema) => {
-                    out.output_format = Some(
+                    // `output_format` is retired; the format goes with the effort.
+                    let config = out
+                        .output_config
+                        .get_or_insert_with(|| cc::OutputConfig::builder().build());
+                    config.format = Some(
                         cc::JsonOutputFormat::builder(
                             cc::JsonOutputFormatType::JsonSchema,
                             serde_json::Value::Object(schema.schema.clone()),

@@ -38,7 +38,9 @@ No concrete channel is compiled by default; each is a Cargo feature:
 | `volcengine` | `volcengine_agent` | Ark Agent Plan: Chat / Messages / Responses, dynamic models, AFP quota, embeddings, images, video tasks and HTTP TTS | API key; optional IAM AK/SK for control APIs |
 | `volcengine` | `volcengine_coding` | Ark Coding Plan: Chat / Messages / Responses, dynamic models, embeddings, personal quota windows and enterprise seat usage | API key; optional IAM AK/SK for control APIs |
 | `devin` | `devin` | Devin (Windsurf) at `server.codeium.com`: Connect-RPC over protobuf rather than JSON, `GetChatMessage` frames translated into Chat Completions SSE, `GetUserStatus` daily and weekly windows | session token |
+| `factory` | `factory` | Factory Droid at `api.factory.ai`: Claude Messages, Responses, Chat Completions and a Gemini stream on one origin, the path chosen per model, `x-api-provider`, WorkOS device login, `/api/billing/limits` usage windows | `{"api_key"}` or WorkOS OAuth |
 | `geminicli` | `geminicli` | A Google account through the Code Assist endpoints the Gemini CLI talks to: PKCE login that discovers the Cloud project and tier, refresh, the Code Assist request envelope, `retrieveUserQuota` catalogue and per-model quota | `OAuthCredential` |
+| `google_ai_plan` | `google_ai_plan` | A Google AI Ultra plan through the Gemini API's per-user quota endpoint: PKCE + OpenID login with a DPoP-bound refresh token, Interactions over `interactions:createPerUserQuota`, the plan's model list answered locally | `OAuthCredential` |
 | `grokbuild` | `grokbuild` | An xAI account through the Grok Build CLI: device login at `auth.x.ai`, refresh, a narrowed Responses body on `cli-chat-proxy.grok.com`, xAI's own media paths on `api.x.ai`, `/billing?format=credits` | `OAuthCredential` |
 | `kimi` | `kimi` | Moonshot: the platform at `api.moonshot.cn` with an API key, or the Kimi Code subscription at `api.kimi.com` through a device login, refresh and the CLI's `x-msh-*` identity; `/usages` windows or a cash balance | `{"api_key"}` or `OAuthCredential` |
 | `kiro` | `kiro` | AWS CodeWhisperer through the Kiro desktop app: device or IAM Identity Center login, refresh, a Responses request turned into the CodeWhisperer conversation envelope, an AWS event-stream reply translated back into Responses SSE, `GetUsageLimits` credit windows | `OAuthCredential` |
@@ -445,7 +447,7 @@ behind its own feature. The steps, using `custom` (API key) and `codex`
    `OAuthCredential::provider_secrets`, which is sealed with the tokens and
    never published.
 
-7. Put reusable wire mechanics in `src/channels/shared/` (cache magic
+7. Put reusable wire mechanics in `src/channels/shared/` (cache and tool delivery magic
    strings, service caller helpers), gated on the features that use them.
    Policy stays in the channel; shared modules only execute what a channel
    asks for.

@@ -4,11 +4,10 @@ mod support;
 
 use base64::Engine;
 use gproxy_channel::{
-    BaseChannel, ChannelError, OutboundClient,
+    BaseChannel, OutboundClient,
     channel::{
-        AuthorizationRequest, CallerUsage, CallerUsageWindow, ChannelState, CredentialContext,
-        CredentialView, DevicePoll, LoginContext, OperationContext, PrepareContext, ProviderView,
-        QuotaHeaderContext, QuotaScope, QuotaValue, ServiceContext, ServiceView,
+        OperationContext, PrepareContext, QuotaHeaderContext, QuotaScope, QuotaValue,
+        ServiceContext, ServiceView,
     },
     channels::codex::{CLI_VERSION, Codex, DEFAULT_CLIENT_ID, KIND_FILE, KIND_PLUGIN, KIND_TASK},
 };
@@ -19,6 +18,10 @@ use gproxy_protocol::{
         UpstreamConnection, Version,
     },
     connection::Bytes,
+};
+use gproxy_upstream::{
+    AuthorizationRequest, CallerUsage, CallerUsageWindow, CredentialContext, CredentialView,
+    DevicePoll, LoginContext, ProviderView, UpstreamError, UpstreamKind, UpstreamState,
 };
 use http::{HeaderMap, HeaderValue, Method, StatusCode};
 use serde_json::{Value, json};
@@ -133,7 +136,7 @@ impl MemoryState {
             .map(|(payload, _, _)| String::from_utf8(payload.to_vec()).unwrap())
     }
 }
-impl ChannelState for MemoryState {
+impl UpstreamState for MemoryState {
     fn get<'a>(
         &'a self,
         key: &'a str,
@@ -365,7 +368,7 @@ fn prepares_responses_calls_against_the_codex_backend() {
             },
             endpoint_override: None,
         }),
-        Err(ChannelError::UnsupportedOperation(_))
+        Err(UpstreamError::UnsupportedOperation(_))
     ));
     assert_eq!(
         Codex.native_dialects(provider(&config, None), Operation::GenerateContent),
@@ -428,17 +431,17 @@ async fn refresh_rotates_tokens_and_classifies_rejections() {
 
     let error = refresher.refresh(context()).await.err().expect("rejected");
     assert!(
-        matches!(&error, ChannelError::RefreshRejected(code) if code == "invalid_grant"),
+        matches!(&error, UpstreamError::RefreshRejected(code) if code == "invalid_grant"),
         "{error}"
     );
     let error = refresher.refresh(context()).await.err().expect("transient");
     assert!(
-        matches!(error, ChannelError::UpstreamResponse { status, .. } if status == StatusCode::BAD_GATEWAY),
+        matches!(error, UpstreamError::UpstreamResponse { status, .. } if status == StatusCode::BAD_GATEWAY),
         "a 5xx is transient"
     );
     let error = refresher.refresh(context()).await.err().expect("rejected");
     assert!(
-        matches!(error, ChannelError::RefreshRejected(_)),
+        matches!(error, UpstreamError::RefreshRejected(_)),
         "401 is final"
     );
 }
@@ -467,6 +470,7 @@ async fn device_code_login_polls_then_exchanges_the_code() {
     let context = LoginContext {
         provider: provider(&config, None),
         client: &client,
+        variant: None,
     };
     let start = login.start(context).await.unwrap();
     assert_eq!(start.device_code, "dev-1");
@@ -1013,7 +1017,10 @@ async fn identity_is_synthesized_for_caller_and_pool_and_real_for_credential() {
     )
     .await;
     assert_eq!(check["default_account_id"], account_id);
-    assert_eq!(check["accounts"][0]["name"], "m");
+    let workspace = &check["accounts"][0];
+    assert_eq!(workspace["name"], "m");
+    assert_eq!(workspace["workspace_backend_origin"], "NO_CONSTRAINT");
+    assert_eq!(workspace["account_routing_override"], "NO_CONSTRAINT");
 }
 
 #[tokio::test]
@@ -1354,7 +1361,7 @@ async fn restricted_telemetry_and_unknown_routes_depend_on_the_view() {
         ))
         .await
         .unwrap_err();
-    assert!(matches!(error, ChannelError::UnsupportedService));
+    assert!(matches!(error, UpstreamError::UnsupportedService));
 }
 
 #[tokio::test]
@@ -1437,12 +1444,14 @@ const MAGIC_1H: &str =
 const MAGIC_PREFIX: &str = "GPROXY_MAGIC_STRING_TRIGGER_CACHING_CREATE_";
 
 #[test]
-fn magic_cache_strings_shape_responses_bodies_only_when_enabled() {
+fn magic_cache_strings_and_breakpoints_leave_responses_bodies() {
     let secret = secret("at-1");
-    let shaped = |config: &Value, operation: Operation, body: Vec<u8>| -> Vec<u8> {
+    let shaped = |operation: Operation, body: Vec<u8>| -> Vec<u8> {
+        // The backend refuses breakpoints, so asking for them changes nothing.
+        let config = json!({"enable_openai_magic_cache": true});
         let request = Codex
             .prepare(PrepareContext {
-                provider: provider(config, None),
+                provider: provider(&config, None),
                 credential: credential(&secret, &Value::Null),
                 operation: OperationKey {
                     operation,
@@ -1463,73 +1472,63 @@ fn magic_cache_strings_shape_responses_bodies_only_when_enabled() {
         };
         bytes.to_vec()
     };
-    let body = |instruction_token: &str, user_token: &str| {
-        json!({
-            "model": "gpt-5.3-codex",
-            "instructions": format!("rules {instruction_token}"),
-            "input": [
-                {"type": "message", "role": "user", "content": format!("hi {user_token}")},
-                {"type": "message", "role": "user", "content": [
-                    {"type": "input_text", "text": "pinned", "prompt_cache_breakpoint": {"mode": "explicit"}}
-                ]}
-            ]
-        })
-    };
-    let enabled = json!({"enable_openai_magic_cache": true});
-    let disabled = json!({});
+    let body = json!({
+        "model": "gpt-5.3-codex",
+        "instructions": format!("rules {MAGIC_1H}"),
+        "input": [
+            {"type": "message", "role": "user", "content": format!("hi {MAGIC_AUTO}")},
+            {"type": "message", "role": "user", "content": [
+                {"type": "input_text", "text": "pinned", "prompt_cache_breakpoint": {"mode": "explicit"}}
+            ]},
+            {"type": "function_call_output", "call_id": "c", "output": [
+                {"type": "input_text", "text": "out", "prompt_cache_breakpoint": {"mode": "explicit", "ttl": "12h"}}
+            ]}
+        ]
+    });
 
     for operation in [
         Operation::GenerateContent,
         Operation::StreamGenerateContent,
         Operation::CompactContent,
     ] {
-        let bytes = shaped(
-            &enabled,
-            operation,
-            body(MAGIC_1H, MAGIC_AUTO).to_string().into_bytes(),
-        );
-        assert!(!String::from_utf8_lossy(&bytes).contains(MAGIC_PREFIX));
+        let bytes = shaped(operation, body.to_string().into_bytes());
+        let text = String::from_utf8_lossy(&bytes);
+        assert!(!text.contains(MAGIC_PREFIX), "{operation:?}");
+        assert!(!text.contains("prompt_cache_breakpoint"), "{operation:?}");
         let value: Value = serde_json::from_slice(&bytes).unwrap();
-        assert_eq!(value["instructions"], "rules ");
         let input = value["input"].as_array().unwrap();
-        assert_eq!(input.len(), 3, "{operation:?}: anchor prepended");
+        // Generation has instructions lead input; compaction keeps them apart.
+        let at = if operation == Operation::CompactContent {
+            assert_eq!(value["instructions"], "rules ");
+            0
+        } else {
+            assert_eq!(
+                input[0],
+                json!({"type": "message", "role": "developer", "content": "rules "}),
+                "{operation:?}"
+            );
+            1
+        };
+        assert_eq!(input[at]["content"], "hi ");
         assert_eq!(
-            input[0],
-            json!({"type": "message", "role": "developer", "content": [
-                {"type": "input_text", "text": " ", "prompt_cache_breakpoint": {"mode": "explicit", "ttl": "12h"}}
-            ]})
+            input[at + 1]["content"],
+            json!([{"type": "input_text", "text": "pinned"}])
         );
         assert_eq!(
-            input[1]["content"],
-            json!([{"type": "input_text", "text": "hi ", "prompt_cache_breakpoint": {"mode": "explicit"}}])
+            input[at + 2]["output"],
+            json!([{"type": "input_text", "text": "out"}])
         );
-        assert_eq!(input[2], body("", "")["input"][1]);
     }
 
-    let with_tokens = shaped(
-        &disabled,
-        Operation::GenerateContent,
-        body(MAGIC_1H, MAGIC_AUTO).to_string().into_bytes(),
-    );
-    assert!(!String::from_utf8_lossy(&with_tokens).contains(MAGIC_PREFIX));
-    let mut expected = body("", "");
-    expected["stream"] = json!(true);
-    expected["store"] = json!(false);
-    assert_eq!(
-        serde_json::from_slice::<Value>(&with_tokens).unwrap(),
-        expected,
-        "disabled magic cache preserves client breakpoints while backend shaping still applies"
-    );
     let plain = br#"{"model":"gpt-5.3-codex",  "input":"x"}"#.to_vec();
     assert_eq!(
-        serde_json::from_slice::<Value>(&shaped(&enabled, Operation::GenerateContent, plain))
-            .unwrap(),
+        serde_json::from_slice::<Value>(&shaped(Operation::GenerateContent, plain)).unwrap(),
         json!({"model":"gpt-5.3-codex","stream":true,"store":false,"input":[{"type":"message","role":"user","content":"x"}]}),
-        "backend shaping is independent of magic cache markers"
+        "backend shaping applies without any cache markers"
     );
     let other = format!(r#"{{"input":"{MAGIC_AUTO}"}}"#).into_bytes();
     assert_eq!(
-        shaped(&enabled, Operation::SummarizeMemory, other.clone()),
+        shaped(Operation::SummarizeMemory, other.clone()),
         other,
         "only Responses operations are shaped"
     );
@@ -1742,7 +1741,7 @@ async fn converted_bodies_get_the_cli_session_window_and_turn_identity() {
     assert_ne!(header(fifth, "session-id").unwrap(), session);
     assert_eq!(
         header(fifth, "x-codex-routing-hint").unwrap(),
-        "model=gpt-5.3-codex;tier=fast"
+        "model=gpt-5.3-codex;tier=priority"
     );
 }
 
@@ -2078,14 +2077,22 @@ fn shapes_converted_responses_and_avoids_cli_tool_name_collisions() {
     ] {
         assert!(value.get(field).is_none(), "{field}");
     }
-    assert_eq!(value["instructions"], "first\npolicy");
-    assert!(value["input"][0].get("status").is_none());
-    assert_eq!(value["input"][0]["future_item"], 1);
-    assert_eq!(value["input"][1]["type"], "function_call");
-    assert_eq!(value["input"][1]["name"], "shell_command_1");
-    assert!(value["input"][1]["id"].as_str().unwrap().starts_with("fc_"));
-    assert_eq!(value["input"][1]["call_id"], "call_old");
-    assert_eq!(value["input"][2]["call_id"], "call-real");
+    assert!(value.get("instructions").is_none());
+    assert_eq!(
+        value["input"][0],
+        json!({"type":"message","role":"developer","content":"first"})
+    );
+    assert_eq!(
+        value["input"][1],
+        json!({"role":"developer","content":"policy"})
+    );
+    assert!(value["input"][2].get("status").is_none());
+    assert_eq!(value["input"][2]["future_item"], 1);
+    assert_eq!(value["input"][3]["type"], "function_call");
+    assert_eq!(value["input"][3]["name"], "shell_command_1");
+    assert!(value["input"][3]["id"].as_str().unwrap().starts_with("fc_"));
+    assert_eq!(value["input"][3]["call_id"], "call_old");
+    assert_eq!(value["input"][4]["call_id"], "call-real");
     assert_eq!(value["tools"][0]["name"], "shell_command");
     assert_eq!(value["tools"][1]["name"], "shell_command_1");
     assert_eq!(value["tools"][2]["type"], "custom");
@@ -2108,8 +2115,9 @@ fn shapes_converted_responses_and_avoids_cli_tool_name_collisions() {
 
 #[test]
 fn cli_shaped_requests_and_client_managed_sessions_are_identity_transforms() {
-    let cli = json!({"model":"gpt-5.4","stream":true,"store":false,"instructions":"policy",
-        "input":[{"role":"user","content":"hello"}],
+    let cli = json!({"model":"gpt-5.4","stream":true,"store":false,
+        "input":[{"type":"message","role":"developer","content":[{"type":"input_text","text":"policy"}]},
+            {"role":"user","content":"hello"}],
         "tools":[{"type":"function","name":"shell_command","parameters":{"type":"object"},"strict":false}],
         "include":["reasoning.encrypted_content"]});
     assert_eq!(
@@ -2671,7 +2679,7 @@ async fn realtime_multipart_read_failures_are_transport_errors_with_sources() {
         })
         .await
         .unwrap_err();
-    let ChannelError::Transport(error) = error else {
+    let UpstreamError::Transport(error) = error else {
         panic!("transport error: {error}")
     };
     assert_eq!(
@@ -2907,12 +2915,12 @@ async fn reset_refuses_a_selection_from_another_channel_without_sending() {
             },
         )
         .await;
-    assert!(matches!(result, Err(ChannelError::InvalidConfig(_))));
+    assert!(matches!(result, Err(UpstreamError::InvalidRequest(_))));
     assert!(client.sent().is_empty());
 }
 
 #[test]
-fn cached_system_prefix_keeps_its_breakpoint_in_codex_input() {
+fn a_cached_system_prefix_reaches_codex_as_developer_input_without_its_breakpoint() {
     let body = prepared_body(
         json!({}),
         Operation::GenerateContent,
@@ -2923,10 +2931,11 @@ fn cached_system_prefix_keeps_its_breakpoint_in_codex_input() {
             ]}, {"role":"user", "content":"hello"}]
         }),
     );
-    assert_eq!(body["instructions"], "base");
-    assert_eq!(body["input"][0]["role"], "developer");
+    assert!(body.get("instructions").is_none());
+    assert_eq!(body["input"][0]["content"], "base");
+    assert_eq!(body["input"][1]["role"], "developer");
     assert_eq!(
-        body["input"][0]["content"][0]["prompt_cache_breakpoint"]["ttl"],
-        "12h"
+        body["input"][1]["content"],
+        json!([{"type":"input_text", "text":"shared"}])
     );
 }

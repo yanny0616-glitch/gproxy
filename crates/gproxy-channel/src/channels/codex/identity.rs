@@ -14,10 +14,10 @@
 //! the server's turn-state token).
 
 use super::agent::CLI_VERSION;
-use super::common::invalid_config;
+use super::common::{invalid_config, invalid_request};
 use super::headers::Account;
-use crate::channel::ChannelError;
 use gproxy_protocol::connection::{Bytes, WsFrame};
+use gproxy_upstream::UpstreamError;
 use http::{HeaderMap, HeaderName, HeaderValue};
 use serde::Serialize;
 use serde_json::Value;
@@ -66,7 +66,6 @@ pub(super) struct Identity {
     pub installation_id: String,
     pub window_number: u64,
     pub turn_state: Option<String>,
-    pub routing_hint: Option<String>,
     pub kind: Option<RequestKind>,
     pub streaming: bool,
 }
@@ -155,10 +154,10 @@ impl AccountIdentity {
         }
     }
 
-    fn metadata(&self, value: &mut Value) -> Result<(), ChannelError> {
+    fn metadata(&self, value: &mut Value) -> Result<(), UpstreamError> {
         let object = value
             .as_object_mut()
-            .ok_or_else(|| invalid_config("Codex turn metadata must be a JSON object"))?;
+            .ok_or_else(|| invalid_request("Codex turn metadata must be a JSON object"))?;
         object.insert(
             "installation_id".into(),
             Value::String(self.installation_id.clone()),
@@ -184,10 +183,10 @@ impl AccountIdentity {
         }
     }
 
-    fn turn_metadata(&self, value: &mut Value) -> Result<(), ChannelError> {
+    fn turn_metadata(&self, value: &mut Value) -> Result<(), UpstreamError> {
         if let Some(text) = value.as_str() {
             let mut metadata: Value = serde_json::from_str(text)
-                .map_err(|_| invalid_config("Codex turn metadata must contain a JSON object"))?;
+                .map_err(|_| invalid_request("Codex turn metadata must contain a JSON object"))?;
             self.metadata(&mut metadata)?;
             *value = Value::String(ascii(&metadata.to_string()));
         } else {
@@ -196,7 +195,7 @@ impl AccountIdentity {
         Ok(())
     }
 
-    pub fn headers(&self, headers: &mut HeaderMap) -> Result<(), ChannelError> {
+    pub fn headers(&self, headers: &mut HeaderMap) -> Result<(), UpstreamError> {
         // An opaque client attestation describes the client's installation;
         // it cannot attest to the account-scoped identity selected here.
         headers.remove("x-oai-attestation");
@@ -208,9 +207,9 @@ impl AccountIdentity {
         if let Some(value) = headers.get("x-codex-turn-metadata") {
             let text = value
                 .to_str()
-                .map_err(|_| invalid_config("invalid Codex turn metadata header"))?;
+                .map_err(|_| invalid_request("invalid Codex turn metadata header"))?;
             let mut metadata: Value = serde_json::from_str(text)
-                .map_err(|_| invalid_config("Codex turn metadata must contain a JSON object"))?;
+                .map_err(|_| invalid_request("Codex turn metadata must contain a JSON object"))?;
             self.metadata(&mut metadata)?;
             headers.insert(
                 HeaderName::from_static("x-codex-turn-metadata"),
@@ -221,7 +220,7 @@ impl AccountIdentity {
         Ok(())
     }
 
-    fn client_metadata(&self, body: &mut Value) -> Result<bool, ChannelError> {
+    fn client_metadata(&self, body: &mut Value) -> Result<bool, UpstreamError> {
         let Some(metadata) = body.get_mut("client_metadata") else {
             return Ok(false);
         };
@@ -230,7 +229,7 @@ impl AccountIdentity {
         }
         let object = metadata
             .as_object_mut()
-            .ok_or_else(|| invalid_config("Codex client_metadata must be an object"))?;
+            .ok_or_else(|| invalid_request("Codex client_metadata must be an object"))?;
         object.remove("x-oai-attestation");
         object.insert(
             "x-codex-installation-id".into(),
@@ -249,7 +248,7 @@ impl AccountIdentity {
         Ok(true)
     }
 
-    pub fn body(&self, bytes: Bytes) -> Result<Bytes, ChannelError> {
+    pub fn body(&self, bytes: Bytes) -> Result<Bytes, UpstreamError> {
         let Ok(mut body) = serde_json::from_slice::<Value>(&bytes) else {
             return Ok(bytes);
         };
@@ -261,7 +260,7 @@ impl AccountIdentity {
 
     /// Only Responses request messages carry this metadata. Control frames
     /// and all other message types retain their original representation.
-    pub fn frame(&self, frame: WsFrame) -> Result<WsFrame, ChannelError> {
+    pub fn frame(&self, frame: WsFrame) -> Result<WsFrame, UpstreamError> {
         let bytes = match &frame {
             WsFrame::Text(text) => text.as_bytes(),
             WsFrame::Binary(bytes) => bytes.as_ref(),
@@ -326,8 +325,6 @@ pub(super) struct BodyFacts {
     /// per-credential key.
     pub session_key: String,
     pub user_text_turns: usize,
-    /// `model=<model>` or `model=<model>;tier=<service_tier>`.
-    pub routing_hint: Option<String>,
 }
 
 pub(super) fn body_facts(body: &[u8]) -> BodyFacts {
@@ -358,14 +355,9 @@ pub(super) fn body_facts(body: &[u8]) -> BodyFacts {
     } else {
         "none".into()
     };
-    let routing_hint = string("model").map(|model| match string("service_tier") {
-        Some(tier) => format!("model={model};tier={tier}"),
-        None => format!("model={model}"),
-    });
     BodyFacts {
         session_key,
         user_text_turns: texts.len(),
-        routing_hint,
     }
 }
 
@@ -492,9 +484,6 @@ fn ascii(text: &str) -> String {
 /// Add the identity headers a client did not send itself. Client-supplied
 /// values always win: a header present in `headers` is left alone.
 pub(super) fn apply(headers: &mut HeaderMap, identity: &Identity) {
-    let guardian_reviewer = headers
-        .get("x-codex-guardian")
-        .is_some_and(|v| v == "reviewer");
     let mut put = |name: &'static str, value: &str| {
         let name = HeaderName::from_static(name);
         if headers.contains_key(&name) {
@@ -516,14 +505,21 @@ pub(super) fn apply(headers: &mut HeaderMap, identity: &Identity) {
         put("x-codex-turn-metadata", &metadata);
     }
     if identity.kind.is_some() {
-        if !guardian_reviewer && let Some(hint) = &identity.routing_hint {
-            put("x-codex-routing-hint", hint);
-        }
         if let Some(state) = &identity.turn_state {
             put("x-codex-turn-state", state);
         }
         if identity.streaming {
             put("accept", "text/event-stream");
+        }
+        if identity.streaming && identity.kind == Some(RequestKind::Turn) {
+            // Since 0.174.0 (`core/src/client.rs` `build_responses_headers`,
+            // `with_default_stream_exclusions`). The SSE normalizer restores
+            // what these leave out: the echoed catalog and sequence numbers.
+            put("x-codex-exclude", "tools,usage.attribution");
+            put(
+                "x-codex-exclude-stream-fields",
+                "delta.sequence_number,reasoning.added.encrypted_content",
+            );
         }
     }
 }
@@ -558,23 +554,6 @@ mod tests {
         );
         assert_eq!(body_facts(br#"{}"#).session_key, "none");
         assert_eq!(body_facts(b"not json").session_key, "none");
-    }
-
-    #[test]
-    fn routing_hint_follows_model_and_tier() {
-        assert_eq!(
-            body_facts(br#"{"model":"gpt-5.3-codex"}"#)
-                .routing_hint
-                .as_deref(),
-            Some("model=gpt-5.3-codex")
-        );
-        assert_eq!(
-            body_facts(br#"{"model":"gpt-5.3-codex","service_tier":"fast"}"#)
-                .routing_hint
-                .as_deref(),
-            Some("model=gpt-5.3-codex;tier=fast")
-        );
-        assert_eq!(body_facts(br#"{}"#).routing_hint, None);
     }
 
     #[test]

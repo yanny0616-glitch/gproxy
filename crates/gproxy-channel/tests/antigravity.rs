@@ -4,19 +4,21 @@
 mod support;
 
 use gproxy_channel::channel::{
-    AuthorizationCode, AuthorizationRequest, BaseChannel, ChannelError, CredentialContext,
-    CredentialRefresh, CredentialView, LoginContext, NoState, OperationContext, PrepareContext,
-    ProviderView, QuotaEntry, QuotaScope, QuotaValue, QuotaWindow,
+    BaseChannel, OperationContext, PrepareContext, QuotaEntry, QuotaScope, QuotaValue, QuotaWindow,
 };
 use gproxy_channel::channels::antigravity::{
     Antigravity, DEFAULT_CLIENT_ID, DEFAULT_REDIRECT_URI, EDITOR_USER_AGENT, IDE_VERSION,
     USER_AGENT,
 };
-use gproxy_channel::{ChannelDescriptor, LoginMode, OutboundClient};
+use gproxy_channel::{ChannelDescriptor, OutboundClient};
 use gproxy_protocol::{
     Dialect, HttpBody, Operation, OperationKey, WireRequest, WireResponse,
     capability::{CapabilityError, CapabilityFuture},
     connection::Bytes,
+};
+use gproxy_upstream::{
+    AuthorizationCode, AuthorizationRequest, CredentialContext, CredentialRefresh, CredentialView,
+    LoginContext, LoginMode, NoState, ProviderView, UpstreamError, UpstreamKind,
 };
 use http::{HeaderMap, HeaderValue, Method, StatusCode};
 use serde_json::{Value, json};
@@ -138,7 +140,7 @@ fn prepare(
     credential_view: CredentialView<'_>,
     operation: Operation,
     request: WireRequest<HttpBody>,
-) -> Result<http::Request<HttpBody>, ChannelError> {
+) -> Result<http::Request<HttpBody>, UpstreamError> {
     Antigravity.prepare(PrepareContext {
         provider: provider(config, None),
         credential: credential_view,
@@ -313,6 +315,60 @@ fn the_gemini_body_is_wrapped_in_the_envelope() {
     assert!(body["request"].get("generationConfig").is_none());
 }
 
+#[test]
+fn a_family_with_its_tier_in_the_body_is_sent_as_that_tiers_model() {
+    let config = json!({});
+    let secret = secret();
+    let metadata = json!({"project_id": "proj-metadata"});
+    let sent = |path: &str, level: &str| {
+        let prepared = prepare(
+            &config,
+            credential(&secret, &metadata),
+            Operation::StreamGenerateContent,
+            request(
+                HeaderMap::new(),
+                path,
+                json!({
+                    "contents": [{"parts": [{"text": "hi"}]}],
+                    "generationConfig": {"thinkingConfig": {"thinkingLevel": level}},
+                }),
+            ),
+        )
+        .expect("prepared");
+        body_json(&prepared)["model"].clone()
+    };
+    // As Antigravity's ACP server names `gemini-4-hydrogen-high` to a gateway.
+    assert_eq!(
+        sent(
+            "/v1beta/models/gemini-4-hydrogen:streamGenerateContent",
+            "high"
+        ),
+        "gemini-4-hydrogen-high"
+    );
+    assert_eq!(
+        sent(
+            "/v1beta/models/gemini-4-hydrogen:streamGenerateContent",
+            "XHIGH"
+        ),
+        "gemini-4-hydrogen-xhigh"
+    );
+    // A model of its own keeps its name: the level is a Gemini client's to send.
+    assert_eq!(
+        sent(
+            "/v1beta/models/gemini-3-flash:streamGenerateContent",
+            "high"
+        ),
+        "gemini-3-flash"
+    );
+    assert_eq!(
+        sent(
+            "/v1beta/models/gemini-4-hydrogen-low:streamGenerateContent",
+            "high"
+        ),
+        "gemini-4-hydrogen-low"
+    );
+}
+
 fn claude_request(body: Value) -> Value {
     let config = json!({});
     let secret = secret();
@@ -364,17 +420,17 @@ fn claude_tools_use_the_proto_parameters_both_sides_accept() {
     assert_eq!(
         declaration["parameters"],
         json!({
-            "type": "object",
+            "type": "OBJECT",
             "additionalProperties": false,
             "required": ["path"],
             "properties": {
-                "path": {"type": "string", "minLength": 1},
-                "mode": {"type": "string", "enum": ["a", "b"], "description": "how"},
+                "path": {"type": "STRING", "minLength": 1},
+                "mode": {"type": "STRING", "enum": ["a", "b"], "description": "how"},
                 "kind": {"enum": ["file"]},
-                "count": {"type": "integer", "nullable": true},
-                "target": {"type": "string", "nullable": true},
-                "level": {"type": "string", "enum": ["1", "2"]},
-                "tags": {"type": "array", "items": {"type": "string", "format": "uri"}}
+                "count": {"type": "INTEGER", "nullable": true},
+                "target": {"type": "STRING", "nullable": true},
+                "level": {"type": "STRING", "enum": ["1", "2"]},
+                "tags": {"type": "ARRAY", "items": {"type": "STRING", "format": "uri"}}
             }
         })
     );
@@ -491,15 +547,15 @@ fn claude_history_is_reshaped_into_what_anthropic_accepts() {
     assert_eq!(
         request["contents"],
         json!([
-            {"role": "user", "parts": [{"text": "go"}]},
+            {"role": "user", "parts": [{"text": "<USER_REQUEST>\ngo\n</USER_REQUEST>"}]},
             {"role": "model", "parts": [
                 {"thought": true, "text": "plan it", "thoughtSignature": "SIG1"},
                 call,
             ]},
             {"role": "user", "parts": [{"functionResponse": {"name": "f", "id": "toolu_1", "response": {}}}]},
             {"role": "model", "parts": [{"text": "done"}]},
-            {"role": "user", "parts": [{"text": "again"}]},
-            {"role": "user", "parts": [{"text": "more"}]},
+            {"role": "user", "parts": [{"text": "<USER_REQUEST>\nagain\n</USER_REQUEST>"}]},
+            {"role": "user", "parts": [{"text": "<USER_REQUEST>\nmore\n</USER_REQUEST>"}]},
         ])
     );
 }
@@ -555,21 +611,31 @@ fn the_envelope_carries_the_agent_fields_the_editor_sends() {
     let first = envelope("gemini-3-flash", body.clone());
     assert!(first.get("user_prompt_id").is_none());
     assert_eq!(first["userAgent"], "antigravity");
-    assert_eq!(first["requestType"], "agent");
+    assert_eq!(first["requestType"], "custom_agent");
     assert!(first["request"].get("safetySettings").is_none());
-    assert_eq!(first["request"]["sessionId"], "-3750763034362895579");
     // agent/<cascade>/<ms>/<trajectory>/<step>, the ids following the first
     // user text so every turn of a conversation shares them.
     let id = first["requestId"].as_str().unwrap();
     let parts: Vec<&str> = id.split('/').collect();
     assert_eq!(parts.len(), 5, "{id}");
-    assert_eq!((parts[0], parts[4]), ("agent", "1"));
+    // The signed FNV-1a 64 of the cascade id, as CLI 1.5.18 sends it.
+    let fnv = parts[1]
+        .bytes()
+        .fold(0xcbf2_9ce4_8422_2325_u64, |hash, byte| {
+            (hash ^ u64::from(byte)).wrapping_mul(0x0000_0100_0000_01b3)
+        });
+    assert_eq!(first["request"]["sessionId"], (fnv as i64).to_string());
+    assert_eq!((parts[0], parts[4]), ("custom_agent", "1"));
     let labels = &first["request"]["labels"];
     assert_eq!(labels["cascade_id"], parts[1]);
     assert_eq!(labels["trajectory_id"], parts[3]);
     assert_eq!(labels["last_step_index"], "0");
     assert_eq!(labels["request_id"], format!("{}-0", parts[3]));
     assert_eq!(labels["used_non_gemini_model"], "false");
+    assert_eq!(
+        labels["trajectory_source"],
+        "CORTEX_TRAJECTORY_SOURCE_CASCADE_CLIENT"
+    );
     assert_eq!(labels["model_enum"], "MODEL_PLACEHOLDER_M18");
     let mut turn = body.clone();
     turn["contents"] = json!([
@@ -579,7 +645,10 @@ fn the_envelope_carries_the_agent_fields_the_editor_sends() {
     ]);
     let second = envelope("gemini-3-flash", turn);
     let next = second["requestId"].as_str().unwrap();
-    assert!(next.starts_with(&format!("agent/{}/", parts[1])), "{next}");
+    assert!(
+        next.starts_with(&format!("custom_agent/{}/", parts[1])),
+        "{next}"
+    );
     assert!(next.ends_with(&format!("/{}/3", parts[3])), "{next}");
     assert_eq!(second["request"]["labels"]["last_step_index"], "2");
     assert_eq!(
@@ -660,7 +729,7 @@ fn a_credential_without_a_project_or_a_token_is_invalid() {
         ),
     )
     .expect_err("no project");
-    assert!(matches!(error, ChannelError::InvalidCredential));
+    assert!(matches!(error, UpstreamError::InvalidCredential));
 
     let no_token = json!({"provider_fields": {"project_id": "p"}});
     let error = prepare(
@@ -674,7 +743,7 @@ fn a_credential_without_a_project_or_a_token_is_invalid() {
         ),
     )
     .expect_err("no access token");
-    assert!(matches!(error, ChannelError::InvalidCredential));
+    assert!(matches!(error, UpstreamError::InvalidCredential));
 }
 
 // -------------------------------------------------------------- responses
@@ -1140,6 +1209,7 @@ async fn authorize_uses_antigravitys_own_client_and_scopes() {
             LoginContext {
                 provider: provider(&config, None),
                 client: &client,
+                variant: None,
             },
             AuthorizationRequest {
                 redirect_uri: "",
@@ -1187,6 +1257,7 @@ async fn the_exchange_discovers_the_project_and_reports_antigravity_as_the_ide()
             LoginContext {
                 provider: provider(&config, None),
                 client: &client,
+                variant: None,
             },
             AuthorizationCode {
                 code: "code-1",
@@ -1269,7 +1340,7 @@ async fn a_definitive_refusal_becomes_refresh_rejected() {
         .err()
         .expect("rejected");
     assert!(
-        matches!(&error, ChannelError::RefreshRejected(code) if code == "invalid_grant"),
+        matches!(&error, UpstreamError::RefreshRejected(code) if code == "invalid_grant"),
         "{error}"
     );
 }

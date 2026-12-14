@@ -10,18 +10,20 @@ members = [
     "crates/gproxy-store",
     "crates/gproxy-client",
     "crates/gproxy-client-sdk",
+    "crates/gproxy-upstream",
     "crates/gproxy-channel",
+    "crates/gproxy-convert",
+    "crates/gproxy-lite",
+    "crates/gproxy-mcp",
     "crates/gproxy-cache",
     "crates/gproxy-core",
     "crates/gproxy-sdk",
     "crates/gproxy-app",
     "crates/gproxy-host-axum",
-    "crates/gproxy-host-edge",
     "crates/gproxy",
     "crates/gproxy-host-tauri",
     "examples/channel-plugin/channel",
     "examples/channel-plugin/native",
-    "examples/channel-plugin/edge",
 ]
 
 # `cargo check`, `cargo test` and `cargo clippy` with no `-p` and no
@@ -42,8 +44,8 @@ members = [
 # lockfile resolves with it in.
 #
 # `examples/channel-plugin` is left out for a smaller reason: it holds a second
-# copy of the `gproxy` binary and of the Worker, and linking them on every
-# `cargo test` buys nothing. CI checks them on their own.
+# copy of the `gproxy` binary, and linking it on every `cargo test` buys
+# nothing. CI checks it on its own.
 default-members = [
     "crates/gproxy-protocol",
     "crates/gproxy-protocol-macros",
@@ -53,18 +55,21 @@ default-members = [
     "crates/gproxy-store",
     "crates/gproxy-client",
     "crates/gproxy-client-sdk",
+    "crates/gproxy-upstream",
     "crates/gproxy-channel",
+    "crates/gproxy-convert",
+    "crates/gproxy-lite",
+    "crates/gproxy-mcp",
     "crates/gproxy-cache",
     "crates/gproxy-core",
     "crates/gproxy-sdk",
     "crates/gproxy-app",
     "crates/gproxy-host-axum",
-    "crates/gproxy-host-edge",
     "crates/gproxy",
 ]
 
 [workspace.package]
-version = "4.2.5"
+version = "4.3.5"
 authors = ["Leen Hawk <leenhawk@leenhawk.com>"]
 edition = "2024"
 license = "AGPL-3.0-or-later"
@@ -75,9 +80,10 @@ aes-gcm = { version = "0.11", default-features = false, features = ["aes", "allo
 argon2 = "0.6"
 arc-swap = "1"
 async-trait = "0.1"
-# Every entry below that a wasm32 crate also uses (axum, reqwest, tokio) is
-# declared with the fewest features that crate needs: features requested here
-# cannot be switched off by a member, so each native member lists its own.
+# Every entry below that a wasm32 build of the stateless crates also uses
+# (tokio) is declared with the fewest features that build needs: features
+# requested here cannot be switched off by a member, so each native member
+# lists its own.
 axum = { version = "0.8", default-features = false }
 base64 = "0.23"
 blake3 = "1"
@@ -87,23 +93,25 @@ clap = { version = "4", features = ["derive", "env", "wrap_help"] }
 clap_complete = "4"
 clap_mangen = "0.3"
 chacha20poly1305 = "0.11"
-gproxy-app = { path = "crates/gproxy-app", version = "=4.2.5", default-features = false }
-gproxy = { path = "crates/gproxy", version = "=4.2.5", default-features = false }
-gproxy-core = { path = "crates/gproxy-core", version = "=4.2.5", default-features = false }
-gproxy-channel = { path = "crates/gproxy-channel", version = "=4.2.5", default-features = false }
-gproxy-client = { path = "crates/gproxy-client", version = "=4.2.5", default-features = false }
-gproxy-client-sdk = { path = "crates/gproxy-client-sdk", version = "=4.2.5", default-features = false }
-gproxy-cache = { path = "crates/gproxy-cache", version = "=4.2.5", default-features = false }
-gproxy-file = { path = "crates/gproxy-file", version = "=4.2.5", default-features = false }
-gproxy-host-axum = { path = "crates/gproxy-host-axum", version = "=4.2.5", default-features = false }
-gproxy-host-edge = { path = "crates/gproxy-host-edge", version = "=4.2.5", default-features = false }
-gproxy-host-tauri = { path = "crates/gproxy-host-tauri", version = "=4.2.5" }
-gproxy-protocol = { path = "crates/gproxy-protocol", version = "=4.2.5", features = ["exhaustive"] }
-gproxy-protocol-macros = { path = "crates/gproxy-protocol-macros", version = "=4.2.5" }
-gproxy-sdk = { path = "crates/gproxy-sdk", version = "=4.2.5", default-features = false }
-gproxy-seaorm = { path = "crates/gproxy-seaorm", version = "=4.2.5" }
-gproxy-store = { path = "crates/gproxy-store", version = "=4.2.5" }
-gproxy-tokenizer = { path = "crates/gproxy-tokenizer", version = "=4.2.5", default-features = false }
+gproxy-app = { path = "crates/gproxy-app", version = "=4.3.5", default-features = false }
+gproxy = { path = "crates/gproxy", version = "=4.3.5", default-features = false }
+gproxy-core = { path = "crates/gproxy-core", version = "=4.3.5", default-features = false }
+gproxy-channel = { path = "crates/gproxy-channel", version = "=4.3.5", default-features = false }
+gproxy-client = { path = "crates/gproxy-client", version = "=4.3.5", default-features = false }
+gproxy-convert = { path = "crates/gproxy-convert", version = "=4.3.5" }
+gproxy-client-sdk = { path = "crates/gproxy-client-sdk", version = "=4.3.5", default-features = false }
+gproxy-cache = { path = "crates/gproxy-cache", version = "=4.3.5", default-features = false }
+gproxy-file = { path = "crates/gproxy-file", version = "=4.3.5", default-features = false }
+gproxy-mcp = { path = "crates/gproxy-mcp", version = "=4.3.5" }
+gproxy-host-axum = { path = "crates/gproxy-host-axum", version = "=4.3.5", default-features = false }
+gproxy-host-tauri = { path = "crates/gproxy-host-tauri", version = "=4.3.5" }
+gproxy-protocol = { path = "crates/gproxy-protocol", version = "=4.3.5", features = ["exhaustive"] }
+gproxy-protocol-macros = { path = "crates/gproxy-protocol-macros", version = "=4.3.5" }
+gproxy-sdk = { path = "crates/gproxy-sdk", version = "=4.3.5", default-features = false }
+gproxy-seaorm = { path = "crates/gproxy-seaorm", version = "=4.3.5" }
+gproxy-store = { path = "crates/gproxy-store", version = "=4.3.5" }
+gproxy-tokenizer = { path = "crates/gproxy-tokenizer", version = "=4.3.5", default-features = false }
+gproxy-upstream = { path = "crates/gproxy-upstream", version = "=4.3.5", default-features = false }
 getrandom = { version = "0.4", features = ["wasm_js"] }
 dashmap = { version = "6" }
 dotenvy = "0.15"
@@ -139,10 +147,11 @@ mime_guess = "2"
 miniz_oxide = { version = "0.9", default-features = false, features = ["with-alloc"] }
 multer = { version = "3", default-features = false }
 moka = { version = "0.12", features = ["future"] }
-opendal-core = { version = "0.59", default-features = false }
-opendal-service-fs = { version = "0.59", default-features = false }
-opendal-service-s3 = { version = "0.59", default-features = false }
-opendal-http-transport-reqwest = { version = "0.59", default-features = false }
+opendal-core = { version = "0.60", default-features = false }
+opendal-service-fs = { version = "0.60", default-features = false }
+opendal-service-s3 = { version = "0.60", default-features = false }
+opendal-http-transport-reqwest = { version = "0.60", default-features = false }
+opendal-executor-tokio = { version = "0.60", default-features = false }
 mysql_async = { version = "0.37", default-features = false, features = ["default-rustls"] }
 openssl-sys = "0.9"
 p256 = { version = "0.14", features = ["ecdsa", "pem"] }
@@ -153,6 +162,7 @@ quote = "1"
 redis = { version = "1.8", default-features = false, features = ["connection-manager", "tokio-rustls-comp"] }
 rsa = { version = "0.10", features = ["pkcs1v15"] }
 regex = "1"
+fancy-regex = "0.21"
 reqwest = { version = "0.13", default-features = false, features = ["native-tls", "http2", "stream", "socks", "cookies"] }
 # reqwest 0.12 over the platform's native TLS (OpenSSL on Linux): what the
 # Codex CLI's HTTP client is built on.
@@ -175,7 +185,6 @@ json-patch = { version = "5", default-features = false }
 serde_json = "1"
 schemars = { version = "1", features = ["rust_decimal1", "bytes1"] }
 utoipa = "6"
-serde-wasm-bindgen = "0.6"
 syn = { version = "3", features = ["full", "visit-mut"] }
 tauri = { version = "2" }
 tauri-build = { version = "2" }
@@ -199,7 +208,7 @@ tokio-postgres = "0.7"
 tower = { version = "0.5", default-features = false }
 hyper-util = { version = "0.1", default-features = false }
 tokenizers = { version = "0.23", default-features = false, features = ["fancy-regex"] }
-tokio-rusqlite = { version = "0.9", features = ["bundled"] }
+tokio-rusqlite = { version = "0.10", features = ["bundled"] }
 toml = "1"
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter", "json"] }
@@ -210,9 +219,8 @@ wasm-bindgen-futures = "0.4"
 wasm-streams = "0.7"
 web-sys = "0.3"
 web-time = "1"
-windows = "0.62"
-windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Storage_Packaging_Appx"] }
-worker = { version = "0.9", default-features = false }
+windows = "0.101"
+windows-sys = { version = "0.101", features = ["Win32_Foundation", "Win32_Storage_Packaging_Appx"] }
 wreq = { version = "0.16", features = ["stream", "ws", "gzip", "brotli", "zstd", "deflate", "socks"] }
 wreq-util = { version = "0.2", features = ["emulation"] }
 zip = { version = "9", default-features = false, features = ["deflate"] }

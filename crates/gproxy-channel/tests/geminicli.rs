@@ -4,18 +4,20 @@
 mod support;
 
 use gproxy_channel::channel::{
-    AuthorizationCode, AuthorizationRequest, BaseChannel, ChannelError, CredentialContext,
-    CredentialRefresh, CredentialView, LoginContext, NoState, OperationContext, PrepareContext,
-    ProviderView, QuotaScope, QuotaValue,
+    BaseChannel, OperationContext, PrepareContext, QuotaScope, QuotaValue,
 };
 use gproxy_channel::channels::geminicli::{
     CLI_USER_AGENT, DEFAULT_CLIENT_ID, DEFAULT_REDIRECT_URI, GOOG_API_CLIENT, GeminiCli,
 };
-use gproxy_channel::{ChannelDescriptor, LoginMode, OutboundClient};
+use gproxy_channel::{ChannelDescriptor, OutboundClient};
 use gproxy_protocol::{
     Dialect, HttpBody, Operation, OperationKey, WireRequest, WireResponse,
     capability::{CapabilityError, CapabilityFuture},
     connection::Bytes,
+};
+use gproxy_upstream::{
+    AuthorizationCode, AuthorizationRequest, CredentialContext, CredentialRefresh, CredentialView,
+    LoginContext, LoginMode, NoState, ProviderView, UpstreamError, UpstreamKind,
 };
 use http::{HeaderMap, HeaderValue, Method, StatusCode};
 use serde_json::{Value, json};
@@ -138,7 +140,7 @@ fn prepare(
     credential_view: CredentialView<'_>,
     operation: Operation,
     request: WireRequest<HttpBody>,
-) -> Result<http::Request<HttpBody>, ChannelError> {
+) -> Result<http::Request<HttpBody>, UpstreamError> {
     GeminiCli.prepare(PrepareContext {
         provider: provider(config, None),
         credential: credential_view,
@@ -420,7 +422,7 @@ fn a_credential_without_a_project_or_a_token_is_invalid() {
         ),
     )
     .expect_err("no project");
-    assert!(matches!(error, ChannelError::InvalidCredential));
+    assert!(matches!(error, UpstreamError::InvalidCredential));
 
     let no_token = json!({"provider_fields": {"project_id": "p"}});
     let error = prepare(
@@ -434,7 +436,7 @@ fn a_credential_without_a_project_or_a_token_is_invalid() {
         ),
     )
     .expect_err("no access token");
-    assert!(matches!(error, ChannelError::InvalidCredential));
+    assert!(matches!(error, UpstreamError::InvalidCredential));
 }
 
 // -------------------------------------------------------------- responses
@@ -684,6 +686,7 @@ async fn authorize_builds_the_google_consent_url() {
             LoginContext {
                 provider: provider(&config, None),
                 client: &client,
+                variant: None,
             },
             AuthorizationRequest {
                 redirect_uri: "",
@@ -745,6 +748,7 @@ async fn the_exchange_discovers_the_project_and_tier_for_the_host_to_persist() {
             LoginContext {
                 provider: provider(&config, None),
                 client: &client,
+                variant: None,
             },
             AuthorizationCode {
                 code: "code-1",
@@ -862,7 +866,7 @@ async fn a_definitive_refusal_becomes_refresh_rejected() {
         .err()
         .expect("rejected");
     assert!(
-        matches!(&error, ChannelError::RefreshRejected(code) if code == "invalid_grant"),
+        matches!(&error, UpstreamError::RefreshRejected(code) if code == "invalid_grant"),
         "{error}"
     );
 }
@@ -886,7 +890,7 @@ async fn a_transient_refusal_is_not_a_rejection() {
         .err()
         .expect("failed");
     assert!(
-        matches!(error, ChannelError::UpstreamResponse { status, .. } if status == StatusCode::SERVICE_UNAVAILABLE)
+        matches!(error, UpstreamError::UpstreamResponse { status, .. } if status == StatusCode::SERVICE_UNAVAILABLE)
     );
 }
 
@@ -905,6 +909,6 @@ async fn a_credential_without_a_refresh_token_is_rejected_without_a_call() {
         .await
         .err()
         .expect("rejected");
-    assert!(matches!(error, ChannelError::RefreshRejected(_)));
+    assert!(matches!(error, UpstreamError::RefreshRejected(_)));
     assert!(client.sent().is_empty());
 }

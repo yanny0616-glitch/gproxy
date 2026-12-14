@@ -1,7 +1,7 @@
 //! Antigravity: a Google account used against the Code Assist host the
 //! Antigravity editor's agent talks to, rather than a Gemini API key.
 //!
-//! The channel presents itself as the Antigravity IDE (2.7.0, the official
+//! The channel presents itself as the Antigravity IDE (2.10.0, the official
 //! Linux x64 build), whose traffic leaves from two places:
 //!
 //! - The Electron main process (`resources/app/out/main.js`) logs in with
@@ -17,7 +17,7 @@
 //!   and `internal/api/handlers/management/auth_files_provider_oauth.go`).
 //! - Since 2.6.0 the IDE ships no language server: its bundled `agy`
 //!   extension downloads the Antigravity CLI and runs it as
-//!   `antigravity --hub` (CLI 1.5.10, hub server 2.32.2), and that Go
+//!   `antigravity --hub` (CLI 1.5.30, hub server 2.40.0), and that Go
 //!   process makes the model calls: `POST /v1internal:generateContent`,
 //!   `:streamGenerateContent?alt=sse` and `:countTokens` carrying the Code
 //!   Assist envelope, the catalogue from `POST /v1internal:fetchAvailableModels`
@@ -55,41 +55,62 @@
 //!
 //! Envelope fields: the hub does not send the Gemini CLI's
 //! `user_prompt_id`. It names itself (`userAgent: "antigravity"`) and the
-//! kind of call (`requestType: "agent"`, `"image_gen"` for an image model).
-//! An agent call (captured from the hub and CLI 1.4.10 on 2026-10-29, and
-//! rechecked with CLI 1.5.10 on 2026-11-17) carries
-//! `requestId: agent/<cascade>/<ms>/<trajectory>/<step>`, where the cascade
+//! kind of call (`requestType`: `"agent"` for its built-in agent,
+//! `"custom_agent"` for a Markdown custom agent, `"image_gen"` for an image
+//! model). By default the channel presents a client as a custom agent; see
+//! `AgentKind`. An agent call (captured from the hub and CLI 1.4.10 on 2026-10-29, and
+//! rechecked with CLI 1.5.12 on 2026-11-19 and against the CLI 1.5.18
+//! binary on 2026-11-27) carries
+//! `requestId: agent/<cascade>/<ms>/<trajectory>/<step>` (`custom_agent/…`
+//! for a custom agent, otherwise identical: CLI 1.5.20 capture 2026-12-01),
+//! where the cascade
 //! and trajectory ids stay put across a conversation and the step is the
 //! number of `contents`; `request.labels` repeating those ids
 //! (`last_step_index` one less than the step, `request_id`
-//! `<trajectory>-<model turns so far>`) and saying whether the model is
-//! Claude or not Gemini; and `request.sessionId` `-3750763034362895579`,
-//! the signed FNV-1a 64 of the empty session string the hub hashes
-//! (`codeassistclient.BuildGenerateContentRequest`). Without the hub's
+//! `<trajectory>-<model turns so far>`), saying whether the model is
+//! Claude or not Gemini, and the caller surface `trajectory_source`
+//! (`CASCADE_CLIENT`, the editor driving the hub); and `request.sessionId`, the signed FNV-1a 64 of
+//! the conversation (cascade) id in decimal (CLI 1.5.18 `ccpa.BuildRequest`
+//! hashes `GenerateStreamRequest.ConversationID`; up to 1.5.12 it hashed an
+//! empty string, which gave the constant `-3750763034362895579`). Without the hub's
 //! conversation state, the cascade and trajectory ids are derived from the
 //! first user text, so every turn of a conversation shares them, and the
 //! `model_enum` label (the catalogue's internal model number) comes from a
 //! captured table (`MODEL_ENUMS`).
 //! Any other kind keeps `<kind>/<uuid>`, and an image call
-//! `image_gen/<ms>/<uuid>/12`. It sends no `safetySettings` and keeps
+//! `image_gen/<ms>/<uuid>/12`; neither gets a `sessionId` from the channel,
+//! because it has no conversation id for them (`ccpa.HashSessionID` returns
+//! nothing for an empty one, and the image call does not hash at all). It
+//! sends no `safetySettings` and keeps
 //! `toolConfig` inside `request`
 //! (`antigravity_executor_request.go::geminiToAntigravity`).
+//!
+//! Body: `hygiene` gives the nested request the hub's spelling (system
+//! instruction role, upper-case proto schema types, no Claude Code billing
+//! line) and the prompt framing of the agent kind the call names: a custom
+//! agent's system prompt in `<System Prompt>` tags, or the built-in agent's
+//! identity block, and the user's turns in `<USER_REQUEST>` tags either way.
 
 mod claude;
+mod hygiene;
 mod models;
 mod oauth;
 mod quota;
+mod reset;
 
 use crate::channel::{
-    BaseChannel, ChannelCapabilities, ChannelDescriptor, ChannelError, ChannelHeaders, ConfigKey,
-    ConfigKeyKind, CredentialRefresh, CredentialView, HOST_CONFIG_KEYS, HeaderAllowlist, LoginMode,
-    OAuthAuthorizationCode, OperationContext, OperationFuture, PrepareContext, ProviderView,
-    QuotaModel, QuotaQuery, forwardable,
+    BaseChannel, ChannelCapabilities, ChannelDescriptor, ChannelHeaders, HOST_CONFIG_KEYS,
+    HeaderAllowlist, OperationContext, PrepareContext, QuotaModel, QuotaQuery, QuotaReset,
+    forwardable,
 };
-use crate::channels::shared::code_assist;
+use crate::channels::shared::{code_assist, tool_delivery};
 use gproxy_client::{Alpn, ConnectionConfig, EmulationConfig, Fingerprint};
 use gproxy_protocol::{
     Dialect, HttpBody, Operation, OperationKey, WireRequest, WireResponse, connection::Bytes,
+};
+use gproxy_upstream::{
+    ConfigKey, ConfigKeyKind, CredentialRefresh, CredentialView, LoginMode, OAuthAuthorizationCode,
+    ProviderView, UpstreamError, UpstreamFuture, UpstreamKind,
 };
 use http::{HeaderMap, HeaderName, HeaderValue, Method, header};
 use serde::Deserialize;
@@ -107,7 +128,7 @@ pub const DEFAULT_CLIENT_ID: &str =
     "1071006060591-tmhssin2h21lcre235vtolojh4g403ep.apps.googleusercontent.com";
 /// Shipped inside the tool, so an identifier rather than a secret.
 pub const DEFAULT_CLIENT_SECRET: &str = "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";
-/// GPROXY's fixed loopback callback; IDE 2.7.0 uses an ephemeral port.
+/// GPROXY's fixed loopback callback; IDE 2.10.0 uses an ephemeral port.
 pub const DEFAULT_REDIRECT_URI: &str = "http://localhost:51121/oauth-callback";
 /// The IDE's scope list, exactly (`main.js` `Ats=[…]`): the Gemini CLI's
 /// three plus `cclog` and `experimentsandconfigs`.
@@ -120,11 +141,11 @@ pub const OAUTH_SCOPE: &str = concat!(
 );
 
 /// The Antigravity IDE release this channel impersonates: `product.json`
-/// `"ideVersion": "2.7.0"` of the official Linux x64 build
-/// (`antigravity/stable/2.7.0-4507555968450560`).
+/// `"ideVersion": "2.10.0"` of the official Linux x64 build
+/// (`antigravity/stable/2.10.0-5643617398816768`).
 macro_rules! ide_version {
     () => {
-        "2.7.0"
+        "2.10.0"
     };
 }
 pub const IDE_VERSION: &str = ide_version!();
@@ -146,16 +167,19 @@ pub const EDITOR_USER_AGENT: &str = concat!(
     " linux/amd64 google-api-nodejs-client/10.3.0"
 );
 /// The user agent of the hub the IDE runs (`antigravity --hub`, CLI
-/// 1.5.10), which makes the catalogue, quota and generation calls
+/// 1.5.30), which makes the catalogue, quota and generation calls
 /// (`codeassistclient.UserAgent`): `%s/%s/%s (%s)` of the agent name
 /// (`antigravity`), the subclient type (`hub` under `--hub`, `cli`
-/// otherwise), the hub server's version (2.32.2; the CLI's own version under
+/// otherwise), the hub server's version (2.40.0; the CLI's own version under
 /// `cli`), and `aidev_client`, `os_type=<GOOS>`, `arch=<GOARCH>` and the
 /// build's `cl=<changelist>` joined by `; `. The hub's sign-in records no
 /// `auth_method` (the standalone CLI's adds `auth_method=consumer`). Captured
-/// from the Linux amd64 build of CLI 1.5.10 on 2026-11-17.
+/// from the Linux amd64 build of CLI 1.5.12 on 2026-11-19; the version and
+/// changelist come from the CLI 1.5.30 binary (2026-12-12): `main.hubVersion`
+/// reads the first entry of the embedded hub release list (2.40.0), and the
+/// build stamp is changelist 1042669935.
 pub const USER_AGENT: &str =
-    "antigravity/hub/2.32.2 (aidev_client; os_type=linux; arch=amd64; cl=1023297289)";
+    "antigravity/hub/2.40.0 (aidev_client; os_type=linux; arch=amd64; cl=1042669935)";
 
 /// Provider `config` JSON understood by this channel. Unknown keys ignored.
 #[derive(Debug, Deserialize)]
@@ -165,6 +189,35 @@ pub struct AntigravityConfig {
     pub token_url: String,
     /// Static headers added to every Code Assist request.
     pub headers: std::collections::BTreeMap<String, String>,
+    /// Which of the hub's agents a generation call presents as.
+    pub agent_kind: AgentKind,
+}
+
+/// The hub agent a client's generation call presents as, when the client did
+/// not name a `requestType` itself. Captured from CLI 1.5.20 on 2026-12-01
+/// (`samples/antigravity-cli-1.5.20/capture-custom-agent-2026-12-01.jsonl`).
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AgentKind {
+    /// A Markdown custom agent with `excludeDefaultComponents: true`:
+    /// `requestType: "custom_agent"` and a system instruction that is the
+    /// agent's own prompt in `<System Prompt>` tags, with no Antigravity
+    /// identity. The CLI imports Claude Code subagents this way, body kept
+    /// as the prompt, so any client prompt fits it.
+    #[default]
+    CustomAgent,
+    /// The built-in agent: `requestType: "agent"` and the hub's identity
+    /// block opening the system instruction.
+    Antigravity,
+}
+
+impl AgentKind {
+    fn request_type(self) -> &'static str {
+        match self {
+            Self::CustomAgent => "custom_agent",
+            Self::Antigravity => "agent",
+        }
+    }
 }
 
 impl Default for AntigravityConfig {
@@ -173,14 +226,15 @@ impl Default for AntigravityConfig {
             authorize_url: DEFAULT_AUTHORIZE_URL.into(),
             token_url: DEFAULT_TOKEN_URL.into(),
             headers: std::collections::BTreeMap::new(),
+            agent_kind: AgentKind::CustomAgent,
         }
     }
 }
 
 impl AntigravityConfig {
-    pub fn from_view(provider: ProviderView<'_>) -> Result<Self, ChannelError> {
+    pub fn from_view(provider: ProviderView<'_>) -> Result<Self, UpstreamError> {
         serde_json::from_value(provider.config.clone())
-            .map_err(|error| ChannelError::InvalidConfig(error.to_string()))
+            .map_err(|error| UpstreamError::InvalidConfig(error.to_string()))
     }
 }
 
@@ -207,7 +261,7 @@ const CHANNEL_HEADERS: &[&str] = &[
     "x-goog-user-project",
 ];
 
-/// HTTP/1.1 with gzip: CLI 1.5.10 `newCloudCodeTransport` disables HTTP/2
+/// HTTP/1.1 with gzip: CLI 1.5.18 `newCloudCodeTransport` disables HTTP/2
 /// and strips `h2` from ALPN. The Go transport negotiates and decodes gzip; the
 /// downstream client's encoding preferences cannot describe this channel's
 /// parser. The captured CLI fingerprint is the public `antigravity` TLS
@@ -253,25 +307,25 @@ pub(super) fn fact<'a>(credential: &CredentialView<'a>, name: &str) -> Option<&'
         .or_else(|| non_empty(credential.secret.get(name)))
 }
 
-pub(super) fn access_token<'a>(credential: &CredentialView<'a>) -> Result<&'a str, ChannelError> {
+pub(super) fn access_token<'a>(credential: &CredentialView<'a>) -> Result<&'a str, UpstreamError> {
     credential
         .secret
         .get("access_token")
         .and_then(Value::as_str)
         .map(str::trim)
         .filter(|token| !token.is_empty())
-        .ok_or(ChannelError::InvalidCredential)
+        .ok_or(UpstreamError::InvalidCredential)
 }
 
 /// The Cloud project discovered for this credential at login.
-pub(super) fn project(credential: &CredentialView<'_>) -> Result<String, ChannelError> {
+pub(super) fn project(credential: &CredentialView<'_>) -> Result<String, UpstreamError> {
     fact(credential, "project_id")
         .map(str::to_owned)
-        .ok_or(ChannelError::InvalidCredential)
+        .ok_or(UpstreamError::InvalidCredential)
 }
 
-fn header_value(value: &str) -> Result<HeaderValue, ChannelError> {
-    HeaderValue::from_str(value).map_err(|_| ChannelError::InvalidCredential)
+fn header_value(value: &str) -> Result<HeaderValue, UpstreamError> {
+    HeaderValue::from_str(value).map_err(|_| UpstreamError::InvalidCredential)
 }
 
 /// Headers every hub Code Assist call carries (catalogue, quota,
@@ -283,7 +337,7 @@ pub(super) fn apply_headers(
     headers: &mut HeaderMap,
     config: &AntigravityConfig,
     access_token: &str,
-) -> Result<(), ChannelError> {
+) -> Result<(), UpstreamError> {
     headers.insert(
         header::AUTHORIZATION,
         header_value(&format!("Bearer {access_token}"))?,
@@ -296,10 +350,10 @@ pub(super) fn apply_headers(
     for (name, value) in &config.headers {
         headers.insert(
             HeaderName::from_bytes(name.as_bytes()).map_err(|_| {
-                ChannelError::InvalidConfig(format!("header `{name}` is not a header name"))
+                UpstreamError::InvalidConfig(format!("header `{name}` is not a header name"))
             })?,
             HeaderValue::from_str(value).map_err(|_| {
-                ChannelError::InvalidConfig(format!("header `{name}` has an invalid value"))
+                UpstreamError::InvalidConfig(format!("header `{name}` has an invalid value"))
             })?,
         );
     }
@@ -309,14 +363,14 @@ pub(super) fn apply_headers(
 /// The Code Assist method for an operation (v3 `prepare.rs`). The client's
 /// own `/v1beta/models/...` path is not trusted: Code Assist mounts every
 /// operation on `/v1internal`.
-fn operation_path(operation: Operation) -> Result<&'static str, ChannelError> {
+fn operation_path(operation: Operation) -> Result<&'static str, UpstreamError> {
     Ok(match operation {
         Operation::ListModels | Operation::GetModel => "/v1internal:fetchAvailableModels",
         Operation::CountTokens => "/v1internal:countTokens",
         Operation::GenerateContent => "/v1internal:generateContent",
         Operation::StreamGenerateContent => "/v1internal:streamGenerateContent",
         other => {
-            return Err(ChannelError::UnsupportedOperation(OperationKey {
+            return Err(UpstreamError::UnsupportedOperation(OperationKey {
                 operation: other,
                 dialect: Dialect::Gemini,
             }));
@@ -324,14 +378,22 @@ fn operation_path(operation: Operation) -> Result<&'static str, ChannelError> {
     })
 }
 
-/// The hub's `request.sessionId`: the FNV-1a 64 offset basis as a signed
-/// integer, i.e. the hash of the empty session string it always has.
-const SESSION_ID: &str = "-3750763034362895579";
+/// The hub's `request.sessionId` for a conversation (CLI 1.5.18
+/// `ccpa.HashSessionID`): FNV-1a 64 of the conversation id, written as a
+/// signed decimal integer.
+fn session_id(conversation: &str) -> String {
+    let hash = conversation
+        .bytes()
+        .fold(0xcbf2_9ce4_8422_2325_u64, |hash, byte| {
+            (hash ^ u64::from(byte)).wrapping_mul(0x0000_0100_0000_01b3)
+        });
+    (hash as i64).to_string()
+}
 
-fn uuid() -> Result<String, ChannelError> {
+fn uuid() -> Result<String, UpstreamError> {
     let mut bytes = [0_u8; 16];
     getrandom::fill(&mut bytes)
-        .map_err(|_| ChannelError::InvalidConfig("request id randomness failed".into()))?;
+        .map_err(|_| UpstreamError::Host("request id randomness failed".into()))?;
     Ok(format_uuid(bytes))
 }
 
@@ -352,7 +414,7 @@ fn format_uuid(mut bytes: [u8; 16]) -> String {
 /// The cascade and trajectory ids of a conversation: UUIDs from the SHA-256
 /// of the first user text, so every turn of a conversation shares them;
 /// random when the conversation opens without text.
-fn conversation_ids(request: &Value) -> Result<(String, String), ChannelError> {
+fn conversation_ids(request: &Value) -> Result<(String, String), UpstreamError> {
     use sha2::Digest as _;
     let first = request
         .get("contents")
@@ -382,7 +444,9 @@ fn conversation_ids(request: &Value) -> Result<(String, String), ChannelError> {
 /// Google AI Pro account's catalogue on 2026-10-30 (identical on the
 /// production and `daily-` hosts), checked again on the `daily-` host on
 /// 2026-11-11 when the `gemini-4-carbon-*` models appeared. Hydrogen labels
-/// come from CLI 1.5.10 `geminimodels.Catalog` and its Model enum descriptor;
+/// come from CLI 1.5.10 `geminimodels.Catalog`; Neon labels come from
+/// CLI 1.5.12, checked against its Model enum descriptor (both unchanged in
+/// CLI 1.5.18);
 /// availability still comes only from the account catalogue. A model missing
 /// here gets no label.
 const MODEL_ENUMS: &[(&str, &str)] = &[
@@ -419,16 +483,49 @@ const MODEL_ENUMS: &[(&str, &str)] = &[
     ("gemini-4-hydrogen-high", "MODEL_PLACEHOLDER_M461"),
     ("gemini-4-hydrogen-low", "MODEL_PLACEHOLDER_M463"),
     ("gemini-4-hydrogen-medium", "MODEL_PLACEHOLDER_M462"),
+    ("gemini-4-neon-high", "MODEL_PLACEHOLDER_M467"),
+    ("gemini-4-neon-low", "MODEL_PLACEHOLDER_M465"),
+    ("gemini-4-neon-medium", "MODEL_PLACEHOLDER_M466"),
+    ("gemini-4-neon-xhigh", "MODEL_PLACEHOLDER_M468"),
     ("gpt-oss-120b-medium", "MODEL_OPENAI_GPT_OSS_120B_MEDIUM"),
 ];
 
-/// The `requestId` and `request.labels` of an agent call, from the
-/// conversation so far.
+/// The tiers Code Assist serves a model family in, each as a model of its own.
+const TIERS: [&str; 4] = ["low", "medium", "high", "xhigh"];
+
+/// The model a request means. Antigravity's ACP server behind a custom
+/// gateway names a tiered family and puts the tier in `thinkingLevel`
+/// (`gemini-4-hydrogen` with `high`), where Code Assist serves the tier as a
+/// model of its own (`gemini-4-hydrogen-high`). A model that is not such a
+/// family keeps its name, and its `thinkingLevel` is the client's to send.
+fn tiered(model: String, request: Option<&Value>) -> String {
+    let Some(tier) = request
+        .and_then(|request| request.pointer("/generationConfig/thinkingConfig/thinkingLevel"))
+        .and_then(Value::as_str)
+        .map(str::to_ascii_lowercase)
+        .filter(|tier| TIERS.contains(&tier.as_str()))
+    else {
+        return model;
+    };
+    let family = MODEL_ENUMS.iter().any(|(id, _)| {
+        id.strip_prefix(model.as_str())
+            .and_then(|rest| rest.strip_prefix('-'))
+            .is_some_and(|rest| TIERS.contains(&rest))
+    });
+    match family {
+        true => format!("{model}-{tier}"),
+        false => model,
+    }
+}
+
+/// The `requestId`, `request.labels` and `request.sessionId` of an agent
+/// call, from the conversation so far.
 fn agent_labels(
+    kind: &str,
     request: &Value,
     model: &str,
     ms: i64,
-) -> Result<(String, serde_json::Map<String, Value>), ChannelError> {
+) -> Result<(String, serde_json::Map<String, Value>, String), UpstreamError> {
     let (cascade, trajectory) = conversation_ids(request)?;
     let contents = request
         .get("contents")
@@ -468,18 +565,36 @@ fn agent_labels(
         ("request_id", format!("{trajectory}-{model_turns}")),
         ("root_cascade_id", cascade.clone()),
         ("trajectory_id", trajectory.clone()),
+        // The caller surface: the hub stamps every generation call with it,
+        // and the editor driving the hub this channel presents as sends
+        // `CASCADE_CLIENT` (IDE 2.10.0 `startCascade`: `source:F||CASCADE_CLIENT`;
+        // CLI 1.5.20 hub capture 2026-12-01). The standalone CLI's `CLI` and a
+        // script's `AGENT_API` ride their own user agents, which this channel
+        // does not send.
+        (
+            "trajectory_source",
+            "CORTEX_TRAJECTORY_SOURCE_CASCADE_CLIENT".to_owned(),
+        ),
         ("used_claude", claude.to_string()),
         ("used_claude_conservative", claude.to_string()),
         ("used_non_gemini_model", (!gemini).to_string()),
     ] {
         labels.insert(name.into(), Value::from(value));
     }
-    Ok((format!("agent/{cascade}/{ms}/{trajectory}/{step}"), labels))
+    Ok((
+        format!("{kind}/{cascade}/{ms}/{trajectory}/{step}"),
+        labels,
+        session_id(&cascade),
+    ))
 }
 
 /// The envelope fields the hub sends in place of the Gemini CLI's; a value
 /// the client already put in the envelope is kept.
-fn agent_envelope(envelope: &mut Value, model: &str) -> Result<(), ChannelError> {
+fn agent_envelope(
+    envelope: &mut Value,
+    model: &str,
+    agent: AgentKind,
+) -> Result<(), UpstreamError> {
     let Some(object) = envelope.as_object_mut() else {
         return Ok(());
     };
@@ -491,16 +606,23 @@ fn agent_envelope(envelope: &mut Value, model: &str) -> Result<(), ChannelError>
         .and_then(Value::as_str)
         .filter(|kind| !kind.trim().is_empty())
         .map(str::to_owned)
-        .unwrap_or_else(|| if image { "image_gen" } else { "agent" }.to_owned());
+        .unwrap_or_else(|| {
+            if image {
+                "image_gen"
+            } else {
+                agent.request_type()
+            }
+            .to_owned()
+        });
     let ms = code_assist::unix_now_ms();
-    let (request_id, labels) = match kind.as_str() {
-        "image_gen" => (format!("image_gen/{ms}/{}/12", uuid()?), None),
-        "agent" => {
+    let (request_id, labels, session) = match kind.as_str() {
+        "image_gen" => (format!("image_gen/{ms}/{}/12", uuid()?), None, None),
+        "agent" | "custom_agent" => {
             let request = object.get("request").unwrap_or(&Value::Null);
-            let (id, labels) = agent_labels(request, model, ms)?;
-            (id, Some(labels))
+            let (id, labels, session) = agent_labels(&kind, request, model, ms)?;
+            (id, Some(labels), Some(session))
         }
-        other => (format!("{other}/{}", uuid()?), None),
+        other => (format!("{other}/{}", uuid()?), None, None),
     };
     object.insert("requestType".into(), Value::from(kind));
     object
@@ -522,70 +644,14 @@ fn agent_envelope(envelope: &mut Value, model: &str) -> Result<(), ChannelError>
         .get("sessionId")
         .and_then(Value::as_str)
         .is_some_and(|id| !id.trim().is_empty());
-    if !named {
-        request.insert("sessionId".into(), Value::from(SESSION_ID));
+    if !named && let Some(session) = session {
+        request.insert("sessionId".into(), Value::from(session));
     }
     Ok(())
 }
 
-/// Claude Code's `x-anthropic-billing-header:` system line, matched
-/// case-insensitively at the start of a line.
-const BILLING_LINE: &str = "x-anthropic-billing-header:";
-
-/// Drop Claude Code's billing line from the system instruction. Code Assist
-/// answers every model 429 `RESOURCE_EXHAUSTED` "Resource has been exhausted
-/// (e.g. check quota)", whatever quota is left, to a system instruction that
-/// carries it (`samples/magpie/internal/gateway/codeassist.go`
-/// `agTurnedAway`, #666); the line is Anthropic billing metadata that means
-/// nothing to Google. Every other line is sent as written, and a part the
-/// line was alone in is dropped rather than sent empty.
-fn strip_billing_line(request: &mut Value) {
-    let Some(request) = request.as_object_mut() else {
-        return;
-    };
-    for key in ["systemInstruction", "system_instruction"] {
-        let Some(parts) = request
-            .get_mut(key)
-            .and_then(|system| system.get_mut("parts"))
-            .and_then(Value::as_array_mut)
-        else {
-            continue;
-        };
-        let mut touched = false;
-        for part in parts.iter_mut() {
-            let Some(text) = part.get("text").and_then(Value::as_str) else {
-                continue;
-            };
-            let is_billing = |line: &str| {
-                line.trim_start()
-                    .get(..BILLING_LINE.len())
-                    .is_some_and(|head| head.eq_ignore_ascii_case(BILLING_LINE))
-            };
-            if !text.split_inclusive('\n').any(is_billing) {
-                continue;
-            }
-            let kept: String = text
-                .split_inclusive('\n')
-                .filter(|line| !is_billing(line))
-                .collect();
-            part["text"] = Value::String(kept);
-            touched = true;
-        }
-        if !touched {
-            continue;
-        }
-        parts.retain(|part| {
-            !(part.get("text").and_then(Value::as_str) == Some("")
-                && part.as_object().is_some_and(|object| object.len() == 1))
-        });
-        if parts.is_empty() {
-            request.remove(key);
-        }
-    }
-}
-
 impl Antigravity {
-    fn build(&self, ctx: PrepareContext<'_>) -> Result<http::Request<HttpBody>, ChannelError> {
+    fn build(&self, ctx: PrepareContext<'_>) -> Result<http::Request<HttpBody>, UpstreamError> {
         let config = AntigravityConfig::from_view(ctx.provider)?;
         let token = access_token(&ctx.credential)?;
         let operation = ctx.operation.operation;
@@ -600,13 +666,14 @@ impl Antigravity {
         let buffered = match body {
             HttpBody::Bytes(bytes) => bytes,
             HttpBody::Stream(_) => {
-                return Err(ChannelError::InvalidConfig(
+                return Err(UpstreamError::InvalidConfig(
                     "the Code Assist envelope needs a buffered request body".into(),
                 ));
             }
         };
         let parsed = serde_json::from_slice::<Value>(&buffered).ok();
         let model = code_assist::request_model(&path, parsed.as_ref()).unwrap_or_default();
+        let model = tiered(model, parsed.as_ref());
 
         let (body, stream) = match operation {
             Operation::ListModels | Operation::GetModel => (catalog_body(&ctx.credential), false),
@@ -615,25 +682,33 @@ impl Antigravity {
                 let project = project(&ctx.credential)?;
                 let bytes = code_assist::envelope(&buffered, &model, &project)?;
                 let mut envelope: Value = serde_json::from_slice(&bytes)
-                    .map_err(|error| ChannelError::InvalidConfig(error.to_string()))?;
+                    .map_err(|error| UpstreamError::InvalidConfig(error.to_string()))?;
                 if let Some(request) = envelope.get_mut("request") {
-                    strip_billing_line(request);
+                    if claude::is_claude(&model) {
+                        claude::declare_tools(request);
+                        claude::tidy_history(request);
+                        claude::apply_limits(
+                            request,
+                            parsed.as_ref().and_then(claude::output_limit),
+                        );
+                    }
+                    hygiene::request(request);
                 }
-                if claude::is_claude(&model)
-                    && let Some(request) = envelope.get_mut("request")
-                {
-                    claude::declare_tools(request);
-                    claude::tidy_history(request);
-                    claude::apply_limits(request, parsed.as_ref().and_then(claude::output_limit));
+                agent_envelope(&mut envelope, &model, config.agent_kind)?;
+                let kind = envelope
+                    .get("requestType")
+                    .and_then(Value::as_str)
+                    .map(str::to_owned);
+                if let (Some(kind), Some(request)) = (kind, envelope.get_mut("request")) {
+                    hygiene::frame(&kind, request);
                 }
-                agent_envelope(&mut envelope, &model)?;
                 (
-                    code_assist::encode(&envelope, ChannelError::InvalidConfig)?,
+                    code_assist::encode(&envelope, UpstreamError::InvalidConfig)?,
                     operation == Operation::StreamGenerateContent,
                 )
             }
             other => {
-                return Err(ChannelError::UnsupportedOperation(OperationKey {
+                return Err(UpstreamError::UnsupportedOperation(OperationKey {
                     operation: other,
                     dialect: ctx.operation.dialect,
                 }));
@@ -660,7 +735,7 @@ impl Antigravity {
         }
         builder
             .body(HttpBody::Bytes(body))
-            .map_err(|error| ChannelError::InvalidConfig(error.to_string()))
+            .map_err(|error| UpstreamError::InvalidConfig(error.to_string()))
     }
 
     /// Buffered generation: one JSON object with the Gemini reply under
@@ -669,20 +744,26 @@ impl Antigravity {
         &self,
         operation: Operation,
         ctx: OperationContext<'_>,
-    ) -> Result<WireResponse<HttpBody>, ChannelError> {
+    ) -> Result<WireResponse<HttpBody>, UpstreamError> {
         let OperationContext {
             provider,
             credential,
             dialect,
-            request,
+            mut request,
             client,
             endpoint_override,
             ..
         } = ctx;
+        let key = OperationKey { operation, dialect };
+        // The delivery function is declared on the client's Gemini body,
+        // before it is put into the Code Assist envelope.
+        let (body, delivered) =
+            tool_delivery::shape(request.body, key, tool_delivery::enabled(provider));
+        request.body = body;
         let prepared = self.build(PrepareContext {
             provider,
             credential,
-            operation: OperationKey { operation, dialect },
+            operation: key,
             request,
             endpoint_override,
         })?;
@@ -690,24 +771,41 @@ impl Antigravity {
         if !response.status.is_success() {
             return Ok(response);
         }
-        if operation == Operation::StreamGenerateContent {
-            response.headers.remove(header::CONTENT_LENGTH);
-            response.body = code_assist::stream::unwrap_sse(response.body);
-            return Ok(response);
-        }
-        let bytes = code_assist::read_body(response.body).await?;
-        let unwrapped = code_assist::unwrap_body(&bytes)?;
         response.headers.remove(header::CONTENT_LENGTH);
-        response.body = HttpBody::Bytes(unwrapped);
-        Ok(response)
+        if operation == Operation::StreamGenerateContent {
+            response.body = code_assist::stream::unwrap_sse(response.body);
+        } else {
+            let bytes = code_assist::read_body(response.body).await?;
+            response.body = HttpBody::Bytes(code_assist::unwrap_body(&bytes)?);
+        }
+        // The unwrapped body is a bare Gemini response again.
+        if delivered {
+            tool_delivery::restore(response).await
+        } else {
+            Ok(response)
+        }
     }
 }
 
-impl BaseChannel for Antigravity {
+impl UpstreamKind for Antigravity {
     fn id(&self) -> &'static str {
         ID
     }
 
+    fn default_connection(&self) -> Option<ConnectionConfig> {
+        Some(default_connection())
+    }
+
+    fn credential_refresh(&self) -> Option<&dyn CredentialRefresh> {
+        Some(self)
+    }
+
+    fn oauth_authorization_code(&self) -> Option<&dyn OAuthAuthorizationCode> {
+        Some(self)
+    }
+}
+
+impl BaseChannel for Antigravity {
     /// A Google account through the Antigravity IDE: an authorization code
     /// login that also discovers the Cloud project, a refreshable token, and the
     /// 5-hour and weekly quota windows each model family shares.
@@ -716,10 +814,12 @@ impl BaseChannel for Antigravity {
             id: ID,
             display_name: "Antigravity (Code Assist)",
             credential_kinds: vec!["oauth"],
+            login_variants: self.login_variants(),
             login_modes: vec![LoginMode::AuthorizationCode],
             capabilities: ChannelCapabilities {
                 refresh: true,
                 quota_query: true,
+                quota_reset: true,
                 paid_usage: true,
                 ..Default::default()
             },
@@ -744,15 +844,17 @@ impl BaseChannel for Antigravity {
                     ConfigKeyKind::HeaderList,
                     "Static headers added to every Code Assist request.",
                 ),
+                ConfigKey::optional(
+                    "agent_kind",
+                    ConfigKeyKind::String,
+                    "Hub agent to present as: custom_agent (default; the client's system prompt in <System Prompt> tags, no Antigravity identity) or antigravity (the built-in agent with Antigravity's identity block). User turns get <USER_REQUEST> tags either way.",
+                ),
+                crate::channels::shared::tool_delivery::config_key(),
             ]
             .into_iter()
             .chain(HOST_CONFIG_KEYS)
             .collect(),
         }
-    }
-
-    fn default_connection(&self) -> Option<ConnectionConfig> {
-        Some(default_connection())
     }
 
     fn native_dialects(&self, _provider: ProviderView<'_>, operation: Operation) -> Vec<Dialect> {
@@ -766,48 +868,45 @@ impl BaseChannel for Antigravity {
         }
     }
 
-    fn prepare(&self, ctx: PrepareContext<'_>) -> Result<http::Request<HttpBody>, ChannelError> {
+    fn prepare(&self, ctx: PrepareContext<'_>) -> Result<http::Request<HttpBody>, UpstreamError> {
         self.build(ctx)
     }
 
     fn list_models<'a>(
         &'a self,
         context: OperationContext<'a>,
-    ) -> OperationFuture<'a, WireResponse<HttpBody>> {
+    ) -> UpstreamFuture<'a, WireResponse<HttpBody>> {
         Box::pin(models::invoke(self, Operation::ListModels, context))
     }
 
     fn get_model<'a>(
         &'a self,
         context: OperationContext<'a>,
-    ) -> OperationFuture<'a, WireResponse<HttpBody>> {
+    ) -> UpstreamFuture<'a, WireResponse<HttpBody>> {
         Box::pin(models::invoke(self, Operation::GetModel, context))
     }
 
     fn generate_content<'a>(
         &'a self,
         context: OperationContext<'a>,
-    ) -> OperationFuture<'a, WireResponse<HttpBody>> {
+    ) -> UpstreamFuture<'a, WireResponse<HttpBody>> {
         Box::pin(self.generate(Operation::GenerateContent, context))
     }
 
     fn stream_generate_content<'a>(
         &'a self,
         context: OperationContext<'a>,
-    ) -> OperationFuture<'a, WireResponse<HttpBody>> {
+    ) -> UpstreamFuture<'a, WireResponse<HttpBody>> {
         Box::pin(self.generate(Operation::StreamGenerateContent, context))
     }
 
-    fn credential_refresh(&self) -> Option<&dyn CredentialRefresh> {
-        Some(self)
-    }
-    fn oauth_authorization_code(&self) -> Option<&dyn OAuthAuthorizationCode> {
-        Some(self)
-    }
     fn quota_query(&self) -> Option<&dyn QuotaQuery> {
         Some(self)
     }
     fn quota_model(&self) -> Option<&dyn QuotaModel> {
+        Some(self)
+    }
+    fn quota_reset(&self) -> Option<&dyn QuotaReset> {
         Some(self)
     }
     fn classify_rejection(
@@ -838,7 +937,7 @@ pub(super) fn catalog_request(
     config: &AntigravityConfig,
     provider: ProviderView<'_>,
     credential: &CredentialView<'_>,
-) -> Result<(String, HeaderMap, Bytes), ChannelError> {
+) -> Result<(String, HeaderMap, Bytes), UpstreamError> {
     let token = access_token(credential)?;
     let mut headers = HeaderMap::new();
     apply_headers(&mut headers, config, token)?;

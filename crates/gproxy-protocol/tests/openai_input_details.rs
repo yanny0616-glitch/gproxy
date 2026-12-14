@@ -516,7 +516,7 @@ fn required_nullable_and_nonnullable_fields_have_distinct_contracts() {
     }
     required::<ImageGenerationCall>(
         json!({"type":"image_generation_call","id":"i","result":null,"status":"failed"}),
-        &["type", "id", "result", "status"],
+        &["type", "id", "status"],
     );
     required::<CodeInterpreterCall>(
         json!({"type":"code_interpreter_call","id":"i","code":null,"container_id":"c","outputs":null,"status":"failed"}),
@@ -667,6 +667,8 @@ fn count_configuration_and_tool_choice_contracts_preserve_null_and_tags() {
         json!({"type":"text"}),
         json!({"type":"json_object"}),
         json!({"type":"json_schema","name":"n","schema":{"arbitrary":[true]},"description":"d","strict":null}),
+        // As a response echoes a format given without a description.
+        json!({"type":"json_schema","name":"n","schema":{},"description":null,"strict":true}),
     ] {
         let wire = json!({"format":format,"verbosity":null});
         let config: TextConfig = serde_json::from_value(wire.clone()).unwrap();

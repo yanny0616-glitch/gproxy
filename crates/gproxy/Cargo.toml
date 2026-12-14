@@ -21,11 +21,6 @@ path = "src/lib.rs"
 name = "gproxy"
 path = "src/main.rs"
 
-[[bin]]
-name = "gproxy-serverless"
-path = "src/bin/serverless.rs"
-required-features = ["postgres"]
-
 [features]
 # Every channel and native SQL driver; SQLite remains the default store.
 default = ["channels", "memory", "fs", "bundled-vocabulary", "embedded-console", "postgres", "mysql"]
@@ -56,7 +51,9 @@ deepseek = ["gproxy-sdk/deepseek"]
 glm = ["gproxy-sdk/glm"]
 minimax = ["gproxy-sdk/minimax"]
 devin = ["gproxy-sdk/devin"]
+factory = ["gproxy-sdk/factory"]
 geminicli = ["gproxy-sdk/geminicli"]
+google_ai_plan = ["gproxy-sdk/google_ai_plan"]
 grokbuild = ["gproxy-sdk/grokbuild"]
 kimi = ["gproxy-sdk/kimi"]
 kiro = ["gproxy-sdk/kiro"]
@@ -76,7 +73,7 @@ xai = ["gproxy-sdk/xai"]
 
 # Database drivers. SQLite is always compiled in; these add the others, and
 # `GPROXY_PERSISTENCE`/`GPROXY_DSN` are refused at startup without them.
-postgres = ["gproxy-sdk/postgres", "sea-orm/sqlx-postgres", "gproxy-seaorm/postgres-schema"]
+postgres = ["gproxy-sdk/postgres", "sea-orm/sqlx-postgres"]
 mysql = ["gproxy-sdk/mysql", "sea-orm/sqlx-mysql"]
 
 # Shared transient state. `memory` is one process; `redis` is what several

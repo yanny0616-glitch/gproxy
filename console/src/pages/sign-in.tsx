@@ -13,6 +13,7 @@ import { signIn } from "@/api/session"
 import { SESSION_KEY } from "@/capability/session"
 import { ErrorNotice } from "@/components/state"
 import { InstanceFooter } from "@/components/instance-footer"
+import { PrivacyNotice } from "@/components/privacy-notice"
 import { Button } from "@/components/ui/button"
 import { Field, FieldLabel } from "@/components/ui/field"
 import { InputGroup, InputGroupAddon, InputGroupInput } from "@/components/ui/input-group"
@@ -81,6 +82,7 @@ export function SignInPage() {
               {t("actions.signIn")}
             </Button>
           </form>
+          <div className="text-center text-sm"><PrivacyNotice link /></div>
         </div>
       </div>
       {info.data ? <p className="mt-6 text-xs text-muted-foreground">GPROXY v{info.data.version}</p> : null}

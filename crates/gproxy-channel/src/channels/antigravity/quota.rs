@@ -30,12 +30,14 @@ use super::{
     Antigravity, AntigravityConfig, apply_headers, base_url, catalog_request, fact, models,
 };
 use crate::channel::{
-    ChannelError, CredentialContext, CredentialView, OperationFuture, ProviderView, QuotaDimension,
-    QuotaEntry, QuotaMetric, QuotaModel, QuotaQuery, QuotaScope, QuotaSnapshot, QuotaTracking,
-    QuotaWindow, classify_by_id,
+    QuotaDimension, QuotaEntry, QuotaMetric, QuotaModel, QuotaQuery, QuotaScope, QuotaSnapshot,
+    QuotaTracking, QuotaWindow, classify_by_id,
 };
 use crate::channels::shared::code_assist;
 use crate::channels::shared::code_assist::quota::{iso_to_ms, used_percent};
+use gproxy_upstream::{
+    CredentialContext, CredentialView, ProviderView, UpstreamError, UpstreamFuture,
+};
 use http::{HeaderMap, Method, StatusCode};
 use rust_decimal::Decimal;
 use serde_json::{Value, json};
@@ -120,6 +122,15 @@ fn label(family: Family, span: Span) -> String {
     format!("{} {}", family.label(), span.label())
 }
 
+/// The display label of a summary bucket id gproxy knows, e.g. `gemini-5h`.
+pub(super) fn bucket_label(id: &str) -> Option<String> {
+    Family::ALL
+        .into_iter()
+        .flat_map(|family| Span::ALL.map(|span| (family, span)))
+        .find(|(family, span)| bucket_id(*family, *span) == id)
+        .map(|(family, span)| label(family, span))
+}
+
 impl QuotaModel for Antigravity {
     fn allows_paid_usage(&self, credential: CredentialView<'_>, dimension: &str) -> bool {
         credential
@@ -185,7 +196,7 @@ struct Catalogue {
 }
 
 impl Catalogue {
-    fn read(body: &[u8]) -> Result<Self, ChannelError> {
+    fn read(body: &[u8]) -> Result<Self, UpstreamError> {
         let catalogue = models::quota_info(body)?;
         let mut members = Family::ALL.map(|family| (family, Vec::new(), None));
         for (model_id, model) in &catalogue {
@@ -307,7 +318,7 @@ fn unserved(status: StatusCode) -> bool {
 }
 
 impl QuotaQuery for Antigravity {
-    fn query<'a>(&'a self, context: CredentialContext<'a>) -> OperationFuture<'a, QuotaSnapshot> {
+    fn query<'a>(&'a self, context: CredentialContext<'a>) -> UpstreamFuture<'a, QuotaSnapshot> {
         Box::pin(async move {
             let config = AntigravityConfig::from_view(context.provider)?;
             let (url, headers, body) =
@@ -321,7 +332,7 @@ impl QuotaQuery for Antigravity {
             )
             .await?;
             if !status.is_success() {
-                return Err(ChannelError::UpstreamResponse {
+                return Err(UpstreamError::UpstreamResponse {
                     status,
                     body: catalogue,
                 });
@@ -346,7 +357,7 @@ impl QuotaQuery for Antigravity {
                 if status.is_success() {
                     entries = summary_entries(&summary, Some(&catalogue));
                 } else if !unserved(status) {
-                    return Err(ChannelError::UpstreamResponse {
+                    return Err(UpstreamError::UpstreamResponse {
                         status,
                         body: summary,
                     });

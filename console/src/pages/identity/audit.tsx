@@ -6,8 +6,9 @@ import { usePagination } from "@/lib/use-pagination"
 import { useState } from "react"
 import { useQuery } from "@tanstack/react-query"
 import { useTranslation } from "react-i18next"
-import { PanelRightOpen, Search } from "lucide-react"
+import { PanelRightOpen, Search, Wrench } from "lucide-react"
 import * as admin from "@/api/admin"
+import { MCP_TOOL_CALL } from "@/api/mcp"
 import { MaybeCell, TimeCell } from "@/components/cells"
 import { DataTable, Pagination } from "@/components/data-table"
 import { DetailModeSwitch, Facts, JsonBlock, type DetailMode } from "@/components/detail-view"
@@ -57,6 +58,11 @@ export function AuditPage() {
           <InputGroupAddon><Search aria-hidden="true" /></InputGroupAddon>
           <InputGroupInput aria-label={t("fields.actorUserId")} placeholder={t("fields.actorUserId")} value={actor} onChange={(event) => { setActor(event.target.value); setPage(1) }} />
         </InputGroup>
+        <Button
+          variant={action === MCP_TOOL_CALL ? "secondary" : "outline"} size="icon"
+          aria-label={t("mcp.toolCalls")} title={t("mcp.toolCalls")} aria-pressed={action === MCP_TOOL_CALL}
+          onClick={() => { setAction(action === MCP_TOOL_CALL ? "" : MCP_TOOL_CALL); setPage(1) }}
+        ><Wrench /></Button>
       </div>
       <QueryState isPending={list.isPending} error={list.error}>
         <div className="space-y-3">
