@@ -1,0 +1,10 @@
+# Upstream's published release image with this fork's console beside it.
+#
+# The fork changes only `console/`; its backend is upstream's, so the binary is
+# taken as upstream published it and the console is served from a directory
+# through GPROXY_CONSOLE_PATH instead of being compiled in. No Rust build.
+ARG UPSTREAM_IMAGE
+FROM ${UPSTREAM_IMAGE}
+
+COPY console/dist /app/console
+ENV GPROXY_CONSOLE_PATH=/app/console

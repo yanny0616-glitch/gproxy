@@ -1,0 +1,4 @@
+# The repository's .dockerignore drops console/dist, which is all this image
+# needs; BuildKit reads this file instead for Dockerfile.fork-console.
+*
+!console/dist
